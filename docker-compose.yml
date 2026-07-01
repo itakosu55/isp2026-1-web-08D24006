@@ -2,7 +2,7 @@ version: "3"
 
 services:
   frontend:
-    image: nginx:1.19
+    image: nginx:1.31
     container_name: frontend_container
     links:
       - backend
