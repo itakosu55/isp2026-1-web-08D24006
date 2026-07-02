@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  workflow_dispatch:
+
+  # GitHub Actions の使用が許可されていないため、PR 作成時の自動実行は無効化
+  # pull_request:
+  #   branches:
+  #     - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.0-noble
+      options: --user 1001
+
+    defaults:
+      run:
+        working-directory: ./frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: "pnpm"
+          cache-dependency-path: ./frontend/pnpm-lock.yaml
+
+      - name: Install node modules
+        run: pnpm i
+
+      - name: Format
+        run: pnpm format
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Type Check
+        run: pnpm type-check
+
+      # TODO: テストコードを導入し次第、コメントアウト
+      # - name: Unit Test
+      #   run: pnpm test:unit
+
+      - name: Build
+        run: pnpm build
+
+      - name: E2E Test
+        run: pnpm test:e2e
