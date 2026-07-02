@@ -1,16 +1,19 @@
 import pymysql.cursors
 
+
 def createConnection():
-    ret = pymysql.connect(host='database_container',
-                          port=13306,
-                          database='wanitter',
-                          user='wani',
-                          password='pZ95C4kV',
-                          cursorclass=pymysql.cursors.DictCursor)
+    ret = pymysql.connect(
+        host="database_container",
+        port=13306,
+        database="wanitter",
+        user="wani",
+        password="pZ95C4kV",
+        cursorclass=pymysql.cursors.DictCursor,
+    )
 
     return ret
 
-    
+
 def insertMessage(message):
     con = createConnection()
 
@@ -27,12 +30,12 @@ def getMessages(from_id):
     con = createConnection()
 
     cur = con.cursor()
-    if from_id != None:
+    if from_id is not None:
         sql = "SELECT * FROM messages WHERE id >= %s ORDER BY ID DESC LIMIT 10"
-        ret = cur.execute(sql, from_id)
+        cur.execute(sql, from_id)
     else:
         sql = "SELECT * FROM messages ORDER BY ID DESC LIMIT 10"
-        ret = cur.execute(sql)
+        cur.execute(sql)
 
     messages = cur.fetchall()
 
@@ -44,7 +47,7 @@ def getMessageCount(from_id):
     con = createConnection()
 
     cur = con.cursor()
-    if from_id != None:
+    if from_id is not None:
         sql = "SELECT COUNT(*) FROM messages WHERE id >= %s"
         ret = cur.execute(sql, from_id)
     else:

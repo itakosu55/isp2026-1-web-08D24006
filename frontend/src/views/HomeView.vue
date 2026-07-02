@@ -7,6 +7,7 @@ export default {
     return {
       message: '',
       result_message: '',
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       tweets: [] as any[], // 暫定的に any で型推論を回避
       id_newest: 0,
       num_pending_tweets: 0,
@@ -27,7 +28,7 @@ export default {
           },
           { timeout: 3000 },
         )
-        .then((response) => {
+        .then(() => {
           this.updateTweets()
           this.is_input_disabled = false
           this.message = ''
@@ -132,7 +133,7 @@ export default {
     },
   },
   watch: {
-    message: function (newVal, oldVal) {
+    message: function (newVal) {
       if (newVal.length > 0) {
         this.is_button_disabled = false
       } else {
@@ -166,7 +167,7 @@ export default {
       {{ num_pending_tweets }}件のツイートを表示
     </div>
   </div>
-  <div class="row" v-for="item in tweets">
+  <div class="row" v-for="item in tweets" v-bind:key="item.id">
     <div class="header">
       {{ formatTimestamp(item.ts) }}
     </div>
