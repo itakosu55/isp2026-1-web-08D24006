@@ -49,4 +49,9 @@ for JOB in "${JOBS[@]}"; do
 done
 
 echo "----------------------------------------"
-echo "🎉 すべてのローカル CI プロセスが完了しました！"
+if [ "${ACT_EXIT_CODE}" -eq 0 ]; then
+	echo "🎉 すべてのローカル CI プロセスが完了しました！"
+else
+	echo "⚠️  ローカル CI で失敗したジョブがあります。"
+fi
+exit "${ACT_EXIT_CODE}"
