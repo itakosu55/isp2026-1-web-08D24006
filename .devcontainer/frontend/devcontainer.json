@@ -37,8 +37,15 @@
   "customizations": {
   	"vscode": {
   		"extensions": [
+        "Vue.volar",
+        "vitest.explorer",
+        "ms-playwright.playwright",
+        "EditorConfig.EditorConfig",
   			"oxc.oxc-vscode"
-  		]
+  		],
+      "settings": {
+        "oxc.path.node": "/pnpm/bin/node"
+      }
   	}
   }
 
