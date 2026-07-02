@@ -1,4 +1,4 @@
-FROM python:3.9.7
+FROM python:3.14.6
 
 WORKDIR /app
 ENV FLASK_APP=app
