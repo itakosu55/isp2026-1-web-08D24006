@@ -1,5 +1,6 @@
-import db
 from flask import Flask, jsonify, request
+
+import db
 
 app = Flask(__name__)
 
