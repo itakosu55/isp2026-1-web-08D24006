@@ -1,5 +1,5 @@
-from flask import Flask, request, jsonify
 import db
+from flask import Flask, jsonify, request
 
 app = Flask(__name__)
 
@@ -33,7 +33,7 @@ def get_tweet():
 def get_tweet_count():
     from_id = request.args.get("from_id")
     count = db.getMessageCount(from_id)
-    return "%d" % count
+    return f"{count}"
 
 
 if __name__ == "__main__":
