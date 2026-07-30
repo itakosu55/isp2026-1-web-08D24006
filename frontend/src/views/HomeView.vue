@@ -1,21 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import axios from 'axios'
+import { isAxiosError } from 'axios'
 import UButton from '@nuxt/ui/components/Button.vue'
 import UDashboardNavbar from '@nuxt/ui/components/DashboardNavbar.vue'
 import UDashboardPanel from '@nuxt/ui/components/DashboardPanel.vue'
 import USkeleton from '@nuxt/ui/components/Skeleton.vue'
 import { useToast } from '@nuxt/ui/composables'
 
+import api from '@/api/client'
 import TweetCard from '@/components/TweetCard.vue'
 import TweetComposer from '@/components/TweetComposer.vue'
 import type { Tweet } from '@/types/tweet'
 
 /** 新着ツイートの有無を確認する間隔 (ミリ秒)。 */
 const POLLING_INTERVAL_MS = 30000
-
-/** バックエンドへのリクエストのタイムアウト (ミリ秒)。 */
-const REQUEST_TIMEOUT_MS = 3000
 
 /** 1 回の取得で読み込むツイート件数。バックエンドの DEFAULT_PAGE_SIZE と揃えている。 */
 const PAGE_SIZE = 10
@@ -59,9 +57,8 @@ async function updateTweets() {
   numPendingTweets.value = 0
 
   try {
-    const response = await axios.get<Tweet[]>('/api/tweet', {
+    const response = await api.get<Tweet[]>('/api/tweet', {
       params: { ts: Date.now(), from_id: idNewest.value + 1 },
-      timeout: REQUEST_TIMEOUT_MS,
     })
 
     const items = response.data
@@ -111,9 +108,8 @@ async function loadOlderTweets() {
   isLoadingMore.value = true
 
   try {
-    const response = await axios.get<Tweet[]>('/api/tweet', {
+    const response = await api.get<Tweet[]>('/api/tweet', {
       params: { ts: Date.now(), before_id: idOldest.value, limit: PAGE_SIZE },
-      timeout: REQUEST_TIMEOUT_MS,
     })
 
     const items = response.data
@@ -139,9 +135,8 @@ async function loadOlderTweets() {
 /** 未取得のツイート件数だけを確認する。失敗しても通知は出さない (30 秒ごとに走るため)。 */
 async function checkTweets() {
   try {
-    const response = await axios.get<number>('/api/tweet/count', {
+    const response = await api.get<number>('/api/tweet/count', {
       params: { ts: Date.now(), from_id: idNewest.value + 1 },
-      timeout: REQUEST_TIMEOUT_MS,
     })
 
     numPendingTweets.value = Number(response.data)
@@ -156,16 +151,22 @@ async function sendTweet() {
   isSending.value = true
 
   try {
-    await axios.post('/api/tweet', { message: message.value }, { timeout: REQUEST_TIMEOUT_MS })
+    await api.post('/api/tweet', { message: message.value })
 
     message.value = ''
     toast.add({ title: 'ツイートしました！', color: 'success', icon: 'i-lucide-check' })
 
     await updateTweets()
   } catch (error) {
+    // 401 はトークンが失効したか、アカウントが無効になった場合。
+    // 原因が分かる案内を出さないと、ユーザは何度も投稿を試すことになる。
+    const isUnauthorized = isAxiosError(error) && error.response?.status === 401
+
     toast.add({
-      title: '問題が発生しました。やりなおしてください。',
-      description: toMessage(error),
+      title: isUnauthorized
+        ? 'ログインの有効期限が切れました。ログインし直してください。'
+        : '問題が発生しました。やりなおしてください。',
+      description: isUnauthorized ? undefined : toMessage(error),
       color: 'error',
       icon: 'i-lucide-triangle-alert',
     })

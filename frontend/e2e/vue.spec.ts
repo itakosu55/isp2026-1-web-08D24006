@@ -6,7 +6,12 @@ const TOTAL_TWEETS = 25
 /** フロントエンドの PAGE_SIZE と揃える。 */
 const PAGE_SIZE = 10
 
-/** id が TOTAL_TWEETS〜1 のダミーツイート。バックエンドと同じく新しい順に並ぶ。 */
+/**
+ * id が TOTAL_TWEETS〜1 のダミーツイート。バックエンドと同じく新しい順に並ぶ。
+ *
+ * 投稿者は付けない。ユーザ機能の導入前に投稿されたツイート (user_id が NULL) を
+ * 模しており、画面上は「名無しのワニ」として表示されるのが期待どおりの姿。
+ */
 const allTweets = Array.from({ length: TOTAL_TWEETS }, (_, index) => {
   const id = TOTAL_TWEETS - index
 
@@ -14,6 +19,9 @@ const allTweets = Array.from({ length: TOTAL_TWEETS }, (_, index) => {
     id,
     text: `ツイート ${id}`,
     ts: new Date(Date.UTC(2026, 0, 1, 0, 0, id)).toISOString(),
+    user_id: null,
+    author_name: null,
+    author_photo_url: null,
   }
 })
 
@@ -56,18 +64,42 @@ test('visits the app root url', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'ホーム' })).toBeVisible()
 })
 
-test('shows the tweet composer', async ({ page }) => {
+// 投稿には Firebase Authentication のログインが要る。テストは未ログインで走るため、
+// コンポーザーの代わりにログインへの導線が出るのが期待どおりの姿になる。
+// ログイン後の投稿まで通すには Firebase Auth Emulator が必要なので、ここでは扱わない。
+test('prompts for login instead of the composer when signed out', async ({ page }) => {
   await page.goto('/')
 
-  const textarea = page.getByPlaceholder('いまどうしてる？')
-  await expect(textarea).toBeVisible()
+  await expect(page.getByText('ログインするとツイートできます。')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'ログイン / 新規登録' })).toBeVisible()
 
-  // 本文が空のあいだは送信できない
-  const submitButton = page.getByRole('button', { name: 'ツイートする' })
-  await expect(submitButton).toBeDisabled()
+  // 未ログインでは本文の入力欄そのものが出ない
+  await expect(page.getByPlaceholder('いまどうしてる？')).toBeHidden()
+})
 
-  await textarea.fill('こんにちは')
-  await expect(submitButton).toBeEnabled()
+test('shows the login form', async ({ page }) => {
+  await page.goto('/login')
+
+  await expect(page.getByRole('heading', { name: 'Wanitter へようこそ' })).toBeVisible()
+
+  // 既定はログイン。表示名は新規登録のときだけ尋ねる
+  await expect(page.getByLabel('メールアドレス')).toBeVisible()
+  await expect(page.getByLabel('表示名')).toBeHidden()
+
+  await page.getByRole('tab', { name: '新規登録' }).click()
+  await expect(page.getByLabel('表示名')).toBeVisible()
+
+  await expect(page.getByRole('button', { name: 'Google でログイン' })).toBeVisible()
+})
+
+test('keeps the timeline readable without logging in', async ({ page }) => {
+  await mockTweetApi(page)
+
+  await page.goto('/')
+
+  // 閲覧は認証不要。投稿者が居ないツイートは「名無しのワニ」として並ぶ
+  await expect(page.getByText(`ツイート ${TOTAL_TWEETS}`)).toBeVisible()
+  await expect(page.getByText('名無しのワニ').first()).toBeVisible()
 })
 
 test('loads older tweets while scrolling to the bottom', async ({ page }) => {

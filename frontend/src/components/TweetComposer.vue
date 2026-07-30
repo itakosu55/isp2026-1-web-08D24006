@@ -4,7 +4,9 @@ import UAvatar from '@nuxt/ui/components/Avatar.vue'
 import UButton from '@nuxt/ui/components/Button.vue'
 import UTextarea from '@nuxt/ui/components/Textarea.vue'
 
-/** 1 ツイートの最大文字数。データベース側は TEXT なので、あくまで UI 上の目安。 */
+import { useAuthStore } from '@/stores/auth'
+
+/** 1 ツイートの最大文字数。バックエンドの MAX_MESSAGE_LENGTH と揃えている。 */
 const MAX_LENGTH = 140
 
 /** カウンタを強調し始める残り文字数。 */
@@ -18,6 +20,8 @@ const props = defineProps<{
 const emit = defineEmits<{ submit: [] }>()
 
 const message = defineModel<string>({ required: true })
+
+const authStore = useAuthStore()
 
 // サロゲートペア (絵文字など) を 1 文字として数える。
 const length = computed(() => [...message.value].length)
@@ -39,9 +43,29 @@ function submit() {
 
 <template>
   <section class="rounded-xl bg-default p-4 ring ring-default">
-    <div class="flex gap-3">
-      <UAvatar alt="あなた" size="md" class="shrink-0 bg-primary/10">
-        <span class="text-lg leading-none" aria-hidden="true">🐊</span>
+    <!-- 未ログインでは投稿できない。閲覧は自由なので、邪魔をせずログインへ誘導するだけにする。 -->
+    <div
+      v-if="authStore.isReady && !authStore.isLoggedIn"
+      class="flex flex-col items-center gap-3 py-4 text-center"
+    >
+      <span class="text-3xl" aria-hidden="true">🐊</span>
+      <p class="text-muted">ログインするとツイートできます。</p>
+      <UButton
+        icon="i-lucide-log-in"
+        label="ログイン / 新規登録"
+        color="primary"
+        :to="{ name: 'login' }"
+      />
+    </div>
+
+    <div v-else class="flex gap-3">
+      <UAvatar
+        :src="authStore.photoUrl"
+        :alt="authStore.displayName"
+        size="md"
+        class="shrink-0 bg-primary/10"
+      >
+        <span v-if="!authStore.photoUrl" class="text-lg leading-none" aria-hidden="true">🐊</span>
       </UAvatar>
 
       <div class="min-w-0 flex-1">
@@ -49,7 +73,7 @@ function submit() {
           v-model="message"
           :rows="2"
           :maxrows="8"
-          :disabled="pending"
+          :disabled="pending || !authStore.isReady"
           :color="isTooLong ? 'error' : 'primary'"
           autoresize
           variant="none"
