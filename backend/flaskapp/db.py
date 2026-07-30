@@ -3,7 +3,7 @@ from typing import cast
 
 from cloudflare import Cloudflare
 
-from typedefs import Tweet
+from typedefs import Tweet, User
 
 _cloudflare_api_token = os.environ.get("CLOUDFLARE_API_TOKEN")
 _cloudflare_account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
@@ -26,7 +26,16 @@ CLOUDFLARE_D1_DATABASE_ID = _cloudflare_d1_database_id
 
 client = Cloudflare(api_token=CLOUDFLARE_API_TOKEN)
 
-MESSAGE_COLUMNS = "id, text, strftime('%Y-%m-%dT%H:%M:%fZ', ts) AS ts"
+# 投稿者は users から LEFT JOIN で引く。ユーザ機能の導入前に投稿されたツイートは
+# user_id が NULL なので、JOIN 後も author_name / author_photo_url は NULL のまま残る。
+MESSAGE_COLUMNS = (
+    "m.id, m.text, strftime('%Y-%m-%dT%H:%M:%fZ', m.ts) AS ts, m.user_id, "
+    "u.display_name AS author_name, u.photo_url AS author_photo_url"
+)
+
+MESSAGE_FROM = "FROM messages m LEFT JOIN users u ON u.uid = m.user_id"
+
+USER_COLUMNS = "uid, display_name, photo_url, created_at"
 
 DEFAULT_PAGE_SIZE = 10
 """limit が指定されなかった場合に 1 回で返すツイート件数。"""
@@ -43,12 +52,12 @@ def _clampLimit(limit: int | None) -> int:
     return max(1, min(limit, MAX_PAGE_SIZE))
 
 
-def insertMessage(message) -> None:
+def insertMessage(message: str, user_id: str) -> None:
     client.d1.database.query(
         account_id=CLOUDFLARE_ACCOUNT_ID,
         database_id=CLOUDFLARE_D1_DATABASE_ID,
-        sql="INSERT INTO messages (text) VALUES(?)",
-        params=[message],
+        sql="INSERT INTO messages (text, user_id) VALUES(?, ?)",
+        params=[message, user_id],
     )
 
 
@@ -66,19 +75,23 @@ def getMessages(
     conditions: list[str] = []
     params: list[str] = []
 
+    # JOIN で users も参照するため、どちらのテーブルの id かを m. で明示する。
     if from_id is not None:
-        conditions.append("id >= ?")
+        conditions.append("m.id >= ?")
         params.append(str(from_id))
 
     if before_id is not None:
-        conditions.append("id < ?")
+        conditions.append("m.id < ?")
         params.append(str(before_id))
 
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
 
     # D1 のプレースホルダは文字列として渡るため LIMIT には使えない。
     # _clampLimit で int に正規化済みの値のみを埋め込むので SQL インジェクションの恐れはない。
-    sql = f"SELECT {MESSAGE_COLUMNS} FROM messages{where} ORDER BY id DESC LIMIT {_clampLimit(limit)}"
+    sql = (
+        f"SELECT {MESSAGE_COLUMNS} {MESSAGE_FROM}{where} "
+        f"ORDER BY m.id DESC LIMIT {_clampLimit(limit)}"
+    )
 
     # 絞り込みが無いときは params を渡さない (従来の呼び出しと同じ形にしておく)。
     if params:
@@ -126,3 +139,39 @@ def getMessageCount(from_id: int | None = None) -> int:
     row = cast(dict[str, int], result[0])
 
     return row["count"]
+
+
+def upsertUser(uid: str, display_name: str, photo_url: str | None) -> None:
+    """ユーザを登録する。既に居る場合は表示名とアバターを更新する (冪等)。
+
+    パスワードは Firebase 側が持つため、ここでは扱わない。
+    """
+    # D1 のプレースホルダには文字列しか渡せないので、空文字を NULL の代わりに送り、
+    # SQL 側の NULLIF で本来の NULL に戻す。
+    client.d1.database.query(
+        account_id=CLOUDFLARE_ACCOUNT_ID,
+        database_id=CLOUDFLARE_D1_DATABASE_ID,
+        sql=(
+            "INSERT INTO users (uid, display_name, photo_url) "
+            "VALUES(?, ?, NULLIF(?, '')) "
+            "ON CONFLICT(uid) DO UPDATE SET "
+            "display_name = excluded.display_name, photo_url = excluded.photo_url"
+        ),
+        params=[uid, display_name, photo_url or ""],
+    )
+
+
+def getUser(uid: str) -> User | None:
+    response = client.d1.database.query(
+        account_id=CLOUDFLARE_ACCOUNT_ID,
+        database_id=CLOUDFLARE_D1_DATABASE_ID,
+        sql=f"SELECT {USER_COLUMNS} FROM users WHERE uid = ?",
+        params=[uid],
+    )
+
+    result = response.result[0].results
+
+    if not result:
+        return None
+
+    return cast(User, result[0])
