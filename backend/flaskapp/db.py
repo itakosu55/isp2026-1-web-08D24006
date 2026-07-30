@@ -24,6 +24,8 @@ CLOUDFLARE_D1_DATABASE_ID = _cloudflare_d1_database_id
 
 client = Cloudflare(api_token=CLOUDFLARE_API_TOKEN)
 
+MESSAGE_COLUMNS = "id, text, strftime('%Y-%m-%dT%H:%M:%fZ', ts) AS ts"
+
 
 def insertMessage(message) -> None:
     client.d1.database.query(
@@ -39,14 +41,14 @@ def getMessages(from_id) -> list[str]:
         response = client.d1.database.query(
             account_id=CLOUDFLARE_ACCOUNT_ID,
             database_id=CLOUDFLARE_D1_DATABASE_ID,
-            sql="SELECT * FROM messages WHERE id >= ? ORDER BY ID DESC LIMIT 10",
+            sql=f"SELECT {MESSAGE_COLUMNS} FROM messages WHERE id >= ? ORDER BY ID DESC LIMIT 10",
             params=[from_id],
         )
     else:
         response = client.d1.database.query(
             account_id=CLOUDFLARE_ACCOUNT_ID,
             database_id=CLOUDFLARE_D1_DATABASE_ID,
-            sql="SELECT * FROM messages ORDER BY ID DESC LIMIT 10",
+            sql=f"SELECT {MESSAGE_COLUMNS} FROM messages ORDER BY ID DESC LIMIT 10",
         )
 
     result = response.result[0].results
