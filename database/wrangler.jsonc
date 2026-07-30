@@ -3,7 +3,8 @@
     {
       "binding": "wanitter_database",
       "database_name": "wanitter-database",
-      "database_id": "352e2018-695d-455a-9240-359fc24d9065"
+      "database_id": "352e2018-695d-455a-9240-359fc24d9065",
+      "migrations_dir": "migrations"
     }
   ]
 }
