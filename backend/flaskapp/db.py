@@ -3,7 +3,7 @@ from typing import cast
 
 from cloudflare import Cloudflare
 
-from typedefs import Tweet, User
+from typedefs import MessageOwner, Tweet, User
 
 _cloudflare_api_token = os.environ.get("CLOUDFLARE_API_TOKEN")
 _cloudflare_account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
@@ -29,11 +29,18 @@ client = Cloudflare(api_token=CLOUDFLARE_API_TOKEN)
 # 投稿者は users から LEFT JOIN で引く。ユーザ機能の導入前に投稿されたツイートは
 # user_id が NULL なので、JOIN 後も author_name / author_photo_url は NULL のまま残る。
 MESSAGE_COLUMNS = (
-    "m.id, m.text, strftime('%Y-%m-%dT%H:%M:%fZ', m.ts) AS ts, m.user_id, "
+    "m.id, m.text, strftime('%Y-%m-%dT%H:%M:%fZ', m.ts) AS ts, "
+    "strftime('%Y-%m-%dT%H:%M:%fZ', m.updated_at) AS updated_at, m.user_id, "
     "u.display_name AS author_name, u.photo_url AS author_photo_url"
 )
 
 MESSAGE_FROM = "FROM messages m LEFT JOIN users u ON u.uid = m.user_id"
+
+NOT_DELETED = "m.deleted_at IS NULL"
+"""削除済みのツイートを除く条件。論理削除のため、消したツイートも行としては残っている。"""
+
+NOW = "strftime('%Y-%m-%d %H:%M:%f', 'now')"
+"""現在時刻。messages.ts の既定値と同じ書式で書き込む。"""
 
 USER_COLUMNS = "uid, display_name, photo_url, created_at"
 
@@ -72,7 +79,7 @@ def getMessages(
     :param before_id: この id より前 (過去に遡る無限スクロールに使う)
     :param limit: 取得件数
     """
-    conditions: list[str] = []
+    conditions: list[str] = [NOT_DELETED]
     params: list[str] = []
 
     # JOIN で users も参照するため、どちらのテーブルの id かを m. で明示する。
@@ -84,7 +91,7 @@ def getMessages(
         conditions.append("m.id < ?")
         params.append(str(before_id))
 
-    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    where = f" WHERE {' AND '.join(conditions)}"
 
     # D1 のプレースホルダは文字列として渡るため LIMIT には使えない。
     # _clampLimit で int に正規化済みの値のみを埋め込むので SQL インジェクションの恐れはない。
@@ -117,18 +124,21 @@ def getMessages(
 
 
 def getMessageCount(from_id: int | None = None) -> int:
+    # NOT_DELETED が m. 付きの条件なので、JOIN しないこの問い合わせでも別名を揃える。
+    sql = f"SELECT COUNT(*) AS count FROM messages m WHERE {NOT_DELETED}"
+
     if from_id is not None:
         response = client.d1.database.query(
             account_id=CLOUDFLARE_ACCOUNT_ID,
             database_id=CLOUDFLARE_D1_DATABASE_ID,
-            sql="SELECT COUNT(*) AS count FROM messages WHERE id >= ?",
+            sql=f"{sql} AND m.id >= ?",
             params=[str(from_id)],
         )
     else:
         response = client.d1.database.query(
             account_id=CLOUDFLARE_ACCOUNT_ID,
             database_id=CLOUDFLARE_D1_DATABASE_ID,
-            sql="SELECT COUNT(*) AS count FROM messages",
+            sql=sql,
         )
 
     result = response.result[0].results
@@ -139,6 +149,75 @@ def getMessageCount(from_id: int | None = None) -> int:
     row = cast(dict[str, int], result[0])
 
     return row["count"]
+
+
+def getMessage(message_id: int) -> Tweet | None:
+    """ツイートを 1 件取得する。存在しないか削除済みなら None。"""
+    response = client.d1.database.query(
+        account_id=CLOUDFLARE_ACCOUNT_ID,
+        database_id=CLOUDFLARE_D1_DATABASE_ID,
+        sql=f"SELECT {MESSAGE_COLUMNS} {MESSAGE_FROM} WHERE m.id = ? AND {NOT_DELETED}",
+        params=[str(message_id)],
+    )
+
+    result = response.result[0].results
+
+    if not result:
+        return None
+
+    return cast(Tweet, result[0])
+
+
+def getMessageOwner(message_id: int) -> MessageOwner | None:
+    """ツイートの投稿者を返す。存在しないか削除済みなら None。
+
+    投稿者が NULL のツイート (ユーザ機能の導入前の投稿) も行として返すため、
+    呼び出し側は「もう無いツイート」と「自分のものではないツイート」を区別できる。
+    """
+    response = client.d1.database.query(
+        account_id=CLOUDFLARE_ACCOUNT_ID,
+        database_id=CLOUDFLARE_D1_DATABASE_ID,
+        sql=f"SELECT m.user_id FROM messages m WHERE m.id = ? AND {NOT_DELETED}",
+        params=[str(message_id)],
+    )
+
+    result = response.result[0].results
+
+    if not result:
+        return None
+
+    return cast(MessageOwner, result[0])
+
+
+def updateMessage(message_id: int, user_id: str, text: str) -> None:
+    """自分のツイートの本文を書き換え、編集日時を記録する。
+
+    投稿者と削除状態を WHERE でも確かめている。呼び出し側の確認と重複するが、
+    確認から更新までの間に削除された場合や、他人のツイートを指定された場合に、
+    ここで確実に空振りさせるための保険になる。
+    """
+    client.d1.database.query(
+        account_id=CLOUDFLARE_ACCOUNT_ID,
+        database_id=CLOUDFLARE_D1_DATABASE_ID,
+        sql=(
+            f"UPDATE messages SET text = ?, updated_at = {NOW} "
+            "WHERE id = ? AND user_id = ? AND deleted_at IS NULL"
+        ),
+        params=[text, str(message_id), user_id],
+    )
+
+
+def softDeleteMessage(message_id: int, user_id: str) -> None:
+    """自分のツイートを論理削除する。行は残したまま deleted_at に削除日時を入れる。"""
+    client.d1.database.query(
+        account_id=CLOUDFLARE_ACCOUNT_ID,
+        database_id=CLOUDFLARE_D1_DATABASE_ID,
+        sql=(
+            f"UPDATE messages SET deleted_at = {NOW} "
+            "WHERE id = ? AND user_id = ? AND deleted_at IS NULL"
+        ),
+        params=[str(message_id), user_id],
+    )
 
 
 def upsertUser(uid: str, display_name: str, photo_url: str | None) -> None:

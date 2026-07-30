@@ -1,4 +1,4 @@
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request
 
 import auth
 import db
@@ -25,6 +25,44 @@ def _getIntArg(name: str) -> int | None:
     return int(value)
 
 
+def _readMessage() -> str:
+    """リクエストの body からツイート本文を取り出して検証する。
+
+    :raises ValueError: body が JSON でない、本文が空、または長すぎる場合
+    """
+    post_data = request.get_json(silent=True)
+
+    if not isinstance(post_data, dict):
+        raise ValueError("JSON 形式の body が必要です。")
+
+    message = post_data.get("message")
+
+    if not isinstance(message, str) or not message.strip():
+        raise ValueError("message には空でない文字列を指定してください。")
+
+    # Python の str は Unicode のコードポイント列なので、フロントエンドが
+    # [...message].length で数えた長さ (サロゲートペアを 1 文字と数える) と一致する。
+    if len(message) > MAX_MESSAGE_LENGTH:
+        raise ValueError(f"message は {MAX_MESSAGE_LENGTH} 文字以内にしてください。")
+
+    return message
+
+
+def _rejectUnlessOwn(tweet_id: int) -> tuple[Response, int] | None:
+    """自分のツイートでなければエラー応答を返す。問題が無ければ None を返す。"""
+    owner = db.getMessageOwner(tweet_id)
+
+    if owner is None:
+        return jsonify({"error": "ツイートが見つかりません。"}), 404
+
+    # ユーザ機能の導入前に投稿されたツイートは user_id が None で、誰のものでもない。
+    # uid は必ず文字列なので、この比較で誰にも編集・削除させないことになる。
+    if owner["user_id"] != auth.currentUser()["uid"]:
+        return jsonify({"error": "自分のツイートしか編集・削除できません。"}), 403
+
+    return None
+
+
 @app.route("/")
 def index():
     return "Flask is working!!!"
@@ -38,22 +76,10 @@ def api():
 @app.route("/api/tweet", methods=["POST"])
 @auth.requireAuth
 def post_tweet():
-    post_data = request.get_json(silent=True)
-
-    if not isinstance(post_data, dict):
-        return jsonify({"error": "JSON 形式の body が必要です。"}), 400
-
-    message = post_data.get("message")
-
-    if not isinstance(message, str) or not message.strip():
-        return jsonify({"error": "message には空でない文字列を指定してください。"}), 400
-
-    # Python の str は Unicode のコードポイント列なので、フロントエンドが
-    # [...message].length で数えた長さ (サロゲートペアを 1 文字と数える) と一致する。
-    if len(message) > MAX_MESSAGE_LENGTH:
-        return jsonify(
-            {"error": f"message は {MAX_MESSAGE_LENGTH} 文字以内にしてください。"}
-        ), 400
+    try:
+        message = _readMessage()
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
 
     db.insertMessage(message, auth.currentUser()["uid"])
     return jsonify({"success": True})
@@ -72,6 +98,45 @@ def get_tweet():
 
     messages = db.getMessages(from_id=from_id, before_id=before_id, limit=limit)
     return jsonify(messages)
+
+
+@app.route("/api/tweet/<int:tweet_id>", methods=["PATCH"])
+@auth.requireAuth
+def patch_tweet(tweet_id: int):
+    """自分のツイートの本文を書き換える。更新後のツイートを返す。"""
+    try:
+        message = _readMessage()
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+    denied = _rejectUnlessOwn(tweet_id)
+
+    if denied is not None:
+        return denied
+
+    db.updateMessage(tweet_id, auth.currentUser()["uid"], message)
+
+    updated = db.getMessage(tweet_id)
+
+    if updated is None:
+        # 所有者を確かめてから更新するまでの間に、別の経路で削除された場合。
+        return jsonify({"error": "ツイートが見つかりません。"}), 404
+
+    return jsonify(updated)
+
+
+@app.route("/api/tweet/<int:tweet_id>", methods=["DELETE"])
+@auth.requireAuth
+def delete_tweet(tweet_id: int):
+    """自分のツイートを削除する。行は残したまま削除済みの印を付ける (論理削除)。"""
+    denied = _rejectUnlessOwn(tweet_id)
+
+    if denied is not None:
+        return denied
+
+    db.softDeleteMessage(tweet_id, auth.currentUser()["uid"])
+
+    return jsonify({"success": True})
 
 
 @app.route("/api/tweet/count", methods=["GET"])
