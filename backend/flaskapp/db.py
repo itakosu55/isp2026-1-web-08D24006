@@ -28,6 +28,20 @@ client = Cloudflare(api_token=CLOUDFLARE_API_TOKEN)
 
 MESSAGE_COLUMNS = "id, text, strftime('%Y-%m-%dT%H:%M:%fZ', ts) AS ts"
 
+DEFAULT_PAGE_SIZE = 10
+"""limit が指定されなかった場合に 1 回で返すツイート件数。"""
+
+MAX_PAGE_SIZE = 50
+"""1 回のリクエストで返すツイート件数の上限。"""
+
+
+def _clampLimit(limit: int | None) -> int:
+    """limit を 1〜MAX_PAGE_SIZE の範囲に収める。未指定なら DEFAULT_PAGE_SIZE。"""
+    if limit is None:
+        return DEFAULT_PAGE_SIZE
+
+    return max(1, min(limit, MAX_PAGE_SIZE))
+
 
 def insertMessage(message) -> None:
     client.d1.database.query(
@@ -38,19 +52,47 @@ def insertMessage(message) -> None:
     )
 
 
-def getMessages(from_id) -> list[Tweet]:
+def getMessages(
+    from_id: int | None = None,
+    before_id: int | None = None,
+    limit: int | None = None,
+) -> list[Tweet]:
+    """ツイートを新しい順に取得する。
+
+    :param from_id: この id 以降 (新着の取得に使う)
+    :param before_id: この id より前 (過去に遡る無限スクロールに使う)
+    :param limit: 取得件数
+    """
+    conditions: list[str] = []
+    params: list[str] = []
+
     if from_id is not None:
+        conditions.append("id >= ?")
+        params.append(str(from_id))
+
+    if before_id is not None:
+        conditions.append("id < ?")
+        params.append(str(before_id))
+
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+
+    # D1 のプレースホルダは文字列として渡るため LIMIT には使えない。
+    # _clampLimit で int に正規化済みの値のみを埋め込むので SQL インジェクションの恐れはない。
+    sql = f"SELECT {MESSAGE_COLUMNS} FROM messages{where} ORDER BY id DESC LIMIT {_clampLimit(limit)}"
+
+    # 絞り込みが無いときは params を渡さない (従来の呼び出しと同じ形にしておく)。
+    if params:
         response = client.d1.database.query(
             account_id=CLOUDFLARE_ACCOUNT_ID,
             database_id=CLOUDFLARE_D1_DATABASE_ID,
-            sql=f"SELECT {MESSAGE_COLUMNS} FROM messages WHERE id >= ? ORDER BY ID DESC LIMIT 10",
-            params=[from_id],
+            sql=sql,
+            params=params,
         )
     else:
         response = client.d1.database.query(
             account_id=CLOUDFLARE_ACCOUNT_ID,
             database_id=CLOUDFLARE_D1_DATABASE_ID,
-            sql=f"SELECT {MESSAGE_COLUMNS} FROM messages ORDER BY ID DESC LIMIT 10",
+            sql=sql,
         )
 
     result = response.result[0].results
@@ -61,13 +103,13 @@ def getMessages(from_id) -> list[Tweet]:
     return [cast(Tweet, row) for row in result]
 
 
-def getMessageCount(from_id) -> int:
+def getMessageCount(from_id: int | None = None) -> int:
     if from_id is not None:
         response = client.d1.database.query(
             account_id=CLOUDFLARE_ACCOUNT_ID,
             database_id=CLOUDFLARE_D1_DATABASE_ID,
             sql="SELECT COUNT(*) AS count FROM messages WHERE id >= ?",
-            params=[from_id],
+            params=[str(from_id)],
         )
     else:
         response = client.d1.database.query(
