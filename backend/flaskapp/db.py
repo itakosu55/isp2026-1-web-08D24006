@@ -2,10 +2,6 @@ import os
 from typing import cast
 
 from cloudflare import Cloudflare
-from dotenv import load_dotenv
-
-# .envファイルから環境変数を読み込む
-load_dotenv()
 
 _cloudflare_api_token = os.environ.get("CLOUDFLARE_API_TOKEN")
 _cloudflare_account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
