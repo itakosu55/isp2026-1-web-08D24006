@@ -1,0 +1,102 @@
+name: Terraform Runner
+
+on:
+  workflow_call:
+    inputs:
+      apply:
+        description: "Terraform apply を実行するかどうか"
+        required: false
+        type: boolean
+        default: false
+      backend_image:
+        description: >-
+          Cloud Run にデプロイするコンテナイメージの完全な参照。
+          空のときは infra/variables.tf の既定値（現在デプロイ中の digest）が使われる。
+        required: false
+        type: string
+        default: ""
+    outputs:
+      backend_service_url:
+        description: "Cloud Run のバックエンド URL（apply したときのみ値が入る）"
+        value: ${{ jobs.terraform.outputs.backend_service_url }}
+      frontend_url:
+        description: "Firebase Hosting の既定 URL（apply したときのみ値が入る）"
+        value: ${{ jobs.terraform.outputs.frontend_url }}
+
+jobs:
+  terraform:
+    name: Terraform
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./infra
+
+    outputs:
+      backend_service_url: ${{ steps.outputs.outputs.backend_service_url }}
+      frontend_url: ${{ steps.outputs.outputs.frontend_url }}
+
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TF_VAR_cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TF_VAR_gcp_project_id: ${{ secrets.GCP_PROJECT_ID }}
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: "${{ secrets.GOOGLE_CREDENTIALS }}"
+
+      # 空文字を TF_VAR_backend_image に入れると変数の既定値を上書きしてしまうため、
+      # 値が渡されたときだけ環境変数を定義する。
+      - name: Set backend image
+        if: ${{ inputs.backend_image != '' }}
+        run: echo "TF_VAR_backend_image=${{ inputs.backend_image }}" >> "$GITHUB_ENV"
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+
+      - name: Format
+        run: terraform fmt -check -recursive
+
+      - name: Init
+        run: terraform init
+
+      - name: Validate
+        run: terraform validate
+
+      - name: Setup tfcmt
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: shmokmt/actions-setup-tfcmt@v2
+
+      - name: Plan (pull request)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          tfcmt plan -patch -skip-no-changes -- \
+            terraform plan -no-color -out=tfplan ${{ inputs.apply && '' || '-lock=false' }}
+
+      - name: Plan
+        if: ${{ github.event_name != 'pull_request' }}
+        run: terraform plan -no-color -out=tfplan ${{ inputs.apply && '' || '-lock=false' }}
+
+      - name: Apply
+        if: ${{ inputs.apply }}
+        run: terraform apply -no-color -auto-approve tfplan
+
+      - name: Outputs
+        id: outputs
+        if: ${{ inputs.apply }}
+        run: |
+          {
+            echo "backend_service_url=$(terraform output -raw backend_service_url)"
+            echo "frontend_url=$(terraform output -raw frontend_url)"
+          } >> "$GITHUB_OUTPUT"
