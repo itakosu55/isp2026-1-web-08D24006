@@ -1,0 +1,200 @@
+name: CD
+
+on:
+  workflow_dispatch:
+
+  # GitHub Actions の使用が許可されていないため、PR 作成時の自動実行は無効化
+  # push:
+  #   branches:
+  #     - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GCP_REGION: asia-northeast2
+  ARTIFACT_REPOSITORY: cloud-run-source-deploy
+  BACKEND_SERVICE: flask-backend-service
+  D1_DATABASE_NAME: wanitter-database
+
+jobs:
+  run-ci:
+    name: Run CI
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  migrate-database:
+    name: Migrate database
+    needs: run-ci
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./database
+
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: List pending migrations
+        run: npx --yes wrangler@4 d1 migrations list "${D1_DATABASE_NAME}" --remote
+
+      - name: Apply migrations
+        run: npx --yes wrangler@4 d1 migrations apply "${D1_DATABASE_NAME}" --remote
+
+  build-backend:
+    name: Build backend image
+    needs: run-ci
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+
+    outputs:
+      image: ${{ steps.image.outputs.ref }}
+
+    env:
+      # Dockerfile が RUN --mount=type=bind を使っているため BuildKit が必須。
+      DOCKER_BUILDKIT: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: "${{ secrets.GOOGLE_CREDENTIALS }}"
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      # コミット SHA をタグにすることで、どのコミットが動いているかを
+      # Terraform の state と Cloud Run のリビジョン双方から辿れるようにする。
+      - name: Resolve image reference
+        id: image
+        run: |
+          echo "ref=${GCP_REGION}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${ARTIFACT_REPOSITORY}/${BACKEND_SERVICE}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        run: |
+          docker build -t "${{ steps.image.outputs.ref }}" ./backend
+          docker push "${{ steps.image.outputs.ref }}"
+
+  deploy-infra:
+    name: Deploy infrastructure
+    needs: [migrate-database, build-backend]
+    uses: ./.github/workflows/terraform.yml
+    with:
+      apply: true
+      backend_image: ${{ needs.build-backend.outputs.image }}
+    secrets: inherit
+
+  deploy-frontend:
+    name: Deploy frontend
+    needs: deploy-infra
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: "pnpm"
+          cache-dependency-path: ./frontend/pnpm-lock.yaml
+
+      - name: Install node modules
+        working-directory: ./frontend
+        run: pnpm i --frozen-lockfile
+
+      - name: Build
+        working-directory: ./frontend
+        run: pnpm build
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: "${{ secrets.GOOGLE_CREDENTIALS }}"
+
+      - name: Deploy to Firebase Hosting
+        run: |
+          npx --yes firebase-tools@14 deploy \
+            --only hosting \
+            --project "${{ secrets.GCP_PROJECT_ID }}" \
+            --non-interactive \
+            --message "${{ github.sha }}"
+
+  # デプロイが「成功した」ことにせず、公開 URL 越しに実際に応答するかを検証
+  verify:
+    name: Verify deployment
+    needs: [build-backend, deploy-infra, deploy-frontend]
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+
+    env:
+      FRONTEND_URL: ${{ needs.deploy-infra.outputs.frontend_url }}
+      BACKEND_URL: ${{ needs.deploy-infra.outputs.backend_service_url }}
+
+    steps:
+      # 新しいリビジョンの立ち上がりとコールドスタートを待つ必要があるため、
+      # 一度きりの curl ではなくリトライする。
+      - name: Check endpoints
+        run: |
+          if [ -z "${FRONTEND_URL}" ] || [ -z "${BACKEND_URL}" ]; then
+            echo "::error::terraform の output から URL を取得できませんでした"
+            exit 1
+          fi
+
+          check() {
+            local url="$1"
+            for attempt in $(seq 1 10); do
+              status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "${url}" || echo "000")"
+              if [ "${status}" = "200" ]; then
+                echo "✅ ${url} -> ${status}"
+                return 0
+              fi
+              echo "⏳ ${url} -> ${status} (${attempt}/10)"
+              sleep 15
+            done
+            echo "::error::${url} が 200 を返しませんでした（最後の応答: ${status}）"
+            return 1
+          }
+
+          check "${FRONTEND_URL}"
+          check "${FRONTEND_URL}/api"
+          check "${BACKEND_URL}/api"
+
+      - name: Write summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "## デプロイ結果"
+            echo
+            echo "| 対象 | 値 |"
+            echo "| --- | --- |"
+            echo "| コミット | \`${{ github.sha }}\` |"
+            echo "| バックエンドイメージ | \`${{ needs.build-backend.outputs.image }}\` |"
+            echo "| Frontend | ${FRONTEND_URL} |"
+            echo "| Backend | ${BACKEND_URL} |"
+          } >> "$GITHUB_STEP_SUMMARY"
