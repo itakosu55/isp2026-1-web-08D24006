@@ -1,178 +1,171 @@
-<script lang="ts">
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import axios from 'axios'
+import UButton from '@nuxt/ui/components/Button.vue'
+import UDashboardNavbar from '@nuxt/ui/components/DashboardNavbar.vue'
+import UDashboardPanel from '@nuxt/ui/components/DashboardPanel.vue'
+import USkeleton from '@nuxt/ui/components/Skeleton.vue'
+import { useToast } from '@nuxt/ui/composables'
 
-export default {
-  // el: '#app',
-  data() {
-    return {
-      message: '',
-      result_message: '',
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      tweets: [] as any[], // 暫定的に any で型推論を回避
-      id_newest: 0,
-      num_pending_tweets: 0,
-      is_button_disabled: true,
-      is_input_disabled: false,
-      is_new_tweet_show: false,
-    }
-  },
-  methods: {
-    sendTweet: function () {
-      this.is_button_disabled = true
-      this.is_input_disabled = true
-      axios
-        .post(
-          '/api/tweet',
-          {
-            message: this.message,
-          },
-          { timeout: 3000 },
-        )
-        .then(() => {
-          this.updateTweets()
-          this.is_input_disabled = false
-          this.message = ''
-          this.result_message = 'ツイートしました！'
-        })
-        .catch((error) => {
-          console.log('error post:' + error.message)
-          this.is_input_disabled = false
-          this.is_button_disabled = false
-          const str = '問題が発生しました。やりなおしてください。: ' + error.message
-          this.result_message = str
-        })
-    },
-    updateTweets: function () {
-      this.is_new_tweet_show = false
+import TweetCard from '@/components/TweetCard.vue'
+import TweetComposer from '@/components/TweetComposer.vue'
+import type { Tweet } from '@/types/tweet'
 
-      axios
-        .get('/api/tweet', {
-          params: {
-            ts: Date.now(),
-            from_id: this.id_newest + 1,
-          },
-          timeout: 3000,
-        })
-        .then((response) => {
-          const items = response.data
-          for (let i = 0; i < items.length; i++) {
-            if (this.id_newest < items[i].id) {
-              this.id_newest = items[i].id
-            }
-          }
-          items.push(...this.tweets)
-          this.tweets = items
-        })
-        .catch(function (error) {
-          console.log('error get: ' + error.message)
-        })
-    },
-    checkTweets: function () {
-      axios
-        .get('/api/tweet/count', {
-          params: {
-            ts: Date.now(),
-            from_id: this.id_newest + 1,
-          },
-          timeout: 3000,
-        })
-        .then((response) => {
-          this.num_pending_tweets = response.data
-          if (this.num_pending_tweets == 0) {
-            this.is_new_tweet_show = false
-          } else {
-            this.is_new_tweet_show = true
-          }
-        })
-        .catch(function (error) {
-          console.log('error get: ' + error.message)
-        })
-    },
-    formatTimestamp: function (ts: number) {
-      const d = new Date(ts)
-      let ret = ''
-      const year = d.getFullYear()
-      ret = year + '/'
-      const month = d.getMonth() + 1
+/** 新着ツイートの有無を確認する間隔 (ミリ秒)。 */
+const POLLING_INTERVAL_MS = 30000
 
-      if (month <= 9) {
-        ret = ret + '0' + month + '/'
-      } else {
-        ret = ret + month + '/'
-      }
+/** バックエンドへのリクエストのタイムアウト (ミリ秒)。 */
+const REQUEST_TIMEOUT_MS = 3000
 
-      const day = d.getDate()
-      if (day <= 9) {
-        ret = ret + '0' + day + ' '
-      } else {
-        ret = ret + day + ' '
-      }
+const toast = useToast()
 
-      const hour = d.getHours()
-      if (hour <= 9) {
-        ret = ret + '0' + hour + ':'
-      } else {
-        ret = ret + hour + ':'
-      }
+const message = ref('')
+const tweets = ref<Tweet[]>([])
+const idNewest = ref(0)
+const numPendingTweets = ref(0)
+const isSending = ref(false)
+const isLoading = ref(true)
 
-      const min = d.getMinutes()
-      if (min <= 9) {
-        ret = ret + '0' + min + ':'
-      } else {
-        ret = ret + min + ':'
-      }
+/** 相対時刻の基準。ポーリングのたびに更新して「3分前」の表示を追従させる。 */
+const now = ref(Date.now())
 
-      const sec = d.getSeconds()
-      if (sec <= 9) {
-        ret = ret + '0' + sec
-      } else {
-        ret = ret + sec
-      }
+const hasPendingTweets = computed(() => numPendingTweets.value > 0)
 
-      return ret
-    },
-  },
-  watch: {
-    message: function (newVal) {
-      if (newVal.length > 0) {
-        this.is_button_disabled = false
-      } else {
-        this.is_button_disabled = true
-      }
-    },
-  },
-  mounted: function () {
-    this.updateTweets()
-    setInterval(this.checkTweets, 30000)
-  },
+let timerId: ReturnType<typeof setInterval> | undefined
+
+function toMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
+
+/** 未取得のツイートをまとめて取得し、タイムラインの先頭に足す。 */
+async function updateTweets() {
+  numPendingTweets.value = 0
+
+  try {
+    const response = await axios.get<Tweet[]>('/api/tweet', {
+      params: { ts: Date.now(), from_id: idNewest.value + 1 },
+      timeout: REQUEST_TIMEOUT_MS,
+    })
+
+    const items = response.data
+
+    for (const item of items) {
+      if (idNewest.value < item.id) {
+        idNewest.value = item.id
+      }
+    }
+
+    tweets.value = [...items, ...tweets.value]
+    now.value = Date.now()
+  } catch (error) {
+    toast.add({
+      title: 'ツイートを取得できませんでした。',
+      description: toMessage(error),
+      color: 'error',
+      icon: 'i-lucide-triangle-alert',
+    })
+  } finally {
+    isLoading.value = false
+  }
+}
+
+/** 未取得のツイート件数だけを確認する。失敗しても通知は出さない (30 秒ごとに走るため)。 */
+async function checkTweets() {
+  try {
+    const response = await axios.get<number>('/api/tweet/count', {
+      params: { ts: Date.now(), from_id: idNewest.value + 1 },
+      timeout: REQUEST_TIMEOUT_MS,
+    })
+
+    numPendingTweets.value = Number(response.data)
+  } catch (error) {
+    console.warn('error get: ' + toMessage(error))
+  }
+
+  now.value = Date.now()
+}
+
+async function sendTweet() {
+  isSending.value = true
+
+  try {
+    await axios.post('/api/tweet', { message: message.value }, { timeout: REQUEST_TIMEOUT_MS })
+
+    message.value = ''
+    toast.add({ title: 'ツイートしました！', color: 'success', icon: 'i-lucide-check' })
+
+    await updateTweets()
+  } catch (error) {
+    toast.add({
+      title: '問題が発生しました。やりなおしてください。',
+      description: toMessage(error),
+      color: 'error',
+      icon: 'i-lucide-triangle-alert',
+    })
+  } finally {
+    isSending.value = false
+  }
+}
+
+onMounted(() => {
+  updateTweets()
+  timerId = setInterval(checkTweets, POLLING_INTERVAL_MS)
+})
+
+onUnmounted(() => {
+  clearInterval(timerId)
+})
 </script>
 
 <template>
-  <div class="row">
-    <h3>最新ツイート</h3>
-    <span class="error"> {{ result_message }} </span>
-    <input
-      v-model="message"
-      v-bind:disabled="is_input_disabled"
-      autocomplete="off"
-      placeholder="いまどうしてる？"
-    />
-    <div class="row-right-none">
-      <button v-on:click="sendTweet" v-bind:disabled="is_button_disabled">ツイートする</button>
-    </div>
-  </div>
-  <div class="row" v-show="is_new_tweet_show">
-    <div class="new_tweets" v-on:click="updateTweets">
-      {{ num_pending_tweets }}件のツイートを表示
-    </div>
-  </div>
-  <div class="row" v-for="item in tweets" v-bind:key="item.id">
-    <div class="header">
-      {{ formatTimestamp(item.ts) }}
-    </div>
-    <div class="content">
-      {{ item.text }}
-    </div>
-  </div>
+  <UDashboardPanel id="home">
+    <template #header>
+      <UDashboardNavbar title="ホーム" icon="i-lucide-house" />
+    </template>
+
+    <template #body>
+      <div class="mx-auto flex w-full max-w-2xl flex-col gap-3 pb-12">
+        <TweetComposer v-model="message" :pending="isSending" @submit="sendTweet" />
+
+        <div v-if="hasPendingTweets" class="sticky top-0 z-10 flex justify-center">
+          <UButton
+            icon="i-lucide-arrow-up"
+            color="primary"
+            class="rounded-full shadow-lg"
+            :label="`${numPendingTweets}件のツイートを表示`"
+            @click="updateTweets"
+          />
+        </div>
+
+        <template v-if="isLoading">
+          <USkeleton v-for="index in 3" :key="index" class="h-24 w-full rounded-xl" />
+        </template>
+
+        <div
+          v-else-if="tweets.length === 0"
+          class="flex flex-col items-center gap-2 rounded-xl border border-dashed border-default px-4 py-12 text-center"
+        >
+          <span class="text-3xl" aria-hidden="true">🐊</span>
+          <p class="text-muted">まだツイートがありません。</p>
+          <p class="text-sm text-dimmed">最初のひとことを投稿してみましょう。</p>
+        </div>
+
+        <TransitionGroup v-else name="tweet" tag="div" class="flex flex-col gap-3">
+          <TweetCard v-for="tweet in tweets" :key="tweet.id" :tweet="tweet" :now="now" />
+        </TransitionGroup>
+      </div>
+    </template>
+  </UDashboardPanel>
 </template>
+
+<style scoped>
+.tweet-move,
+.tweet-enter-active {
+  transition: all 0.3s ease;
+}
+
+.tweet-enter-from {
+  opacity: 0;
+  transform: translateY(-0.5rem);
+}
+</style>
