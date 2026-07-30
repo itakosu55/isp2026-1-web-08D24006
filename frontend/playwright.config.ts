@@ -39,8 +39,17 @@ export default defineConfig({
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: 'on-first-retry',
 
-    /* Only on CI systems run the tests headless */
-    headless: !!process.env.CI,
+    /*
+     * ブラウザは表示せずに走らせる (Playwright の既定)。
+     *
+     * 雛形は CI 以外で headless を外していたが、画面を出すと複数のブラウザが
+     * OS のフォーカスを奪い合い、フォーカスを持たない窓では click が届かなかったり
+     * 描画が止まって IntersectionObserver が発火しなかったりする。CI と同じ条件で
+     * 走らせて、ローカルでも同じ結果が出るようにしておく。
+     *
+     * 動きを目で追いたいときは `pnpm test:e2e --headed` を使う。
+     */
+    // headless: !!process.env.CI,
   },
 
   /* Configure projects for major browsers */
