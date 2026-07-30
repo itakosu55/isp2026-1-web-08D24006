@@ -4,10 +4,8 @@ import UAvatar from '@nuxt/ui/components/Avatar.vue'
 import UButton from '@nuxt/ui/components/Button.vue'
 import UTextarea from '@nuxt/ui/components/Textarea.vue'
 
+import { MAX_TWEET_LENGTH } from '@/constants/tweet'
 import { useAuthStore } from '@/stores/auth'
-
-/** 1 ツイートの最大文字数。バックエンドの MAX_MESSAGE_LENGTH と揃えている。 */
-const MAX_LENGTH = 140
 
 /** カウンタを強調し始める残り文字数。 */
 const WARNING_THRESHOLD = 20
@@ -25,7 +23,7 @@ const authStore = useAuthStore()
 
 // サロゲートペア (絵文字など) を 1 文字として数える。
 const length = computed(() => [...message.value].length)
-const remaining = computed(() => MAX_LENGTH - length.value)
+const remaining = computed(() => MAX_TWEET_LENGTH - length.value)
 const isTooLong = computed(() => remaining.value < 0)
 
 const canSubmit = computed(
@@ -95,7 +93,7 @@ function submit() {
                   : 'text-muted'
             "
           >
-            {{ length }}/{{ MAX_LENGTH }}
+            {{ length }}/{{ MAX_TWEET_LENGTH }}
           </span>
 
           <UButton

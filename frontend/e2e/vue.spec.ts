@@ -14,11 +14,14 @@ const PAGE_SIZE = 10
  */
 const allTweets = Array.from({ length: TOTAL_TWEETS }, (_, index) => {
   const id = TOTAL_TWEETS - index
+  const ts = new Date(Date.UTC(2026, 0, 1, 0, 0, id))
 
   return {
     id,
     text: `ツイート ${id}`,
-    ts: new Date(Date.UTC(2026, 0, 1, 0, 0, id)).toISOString(),
+    ts: ts.toISOString(),
+    // 最新の 1 件だけ編集済みにして、「編集済み」の表示を確かめられるようにする。
+    updated_at: index === 0 ? new Date(ts.getTime() + 60000).toISOString() : null,
     user_id: null,
     author_name: null,
     author_photo_url: null,
@@ -100,6 +103,29 @@ test('keeps the timeline readable without logging in', async ({ page }) => {
   // 閲覧は認証不要。投稿者が居ないツイートは「名無しのワニ」として並ぶ
   await expect(page.getByText(`ツイート ${TOTAL_TWEETS}`)).toBeVisible()
   await expect(page.getByText('名無しのワニ').first()).toBeVisible()
+})
+
+// 編集・削除は自分のツイートにだけ許す。未ログインでは操作の導線そのものを出さない。
+// ログイン後の編集・削除まで通すには Firebase Auth Emulator が必要なので、ここでは扱わない。
+test('hides the tweet actions from someone who does not own them', async ({ page }) => {
+  await mockTweetApi(page)
+
+  await page.goto('/')
+
+  await expect(page.getByText(`ツイート ${TOTAL_TWEETS}`)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'ツイートの操作' })).toHaveCount(0)
+})
+
+test('marks an edited tweet as edited', async ({ page }) => {
+  await mockTweetApi(page)
+
+  await page.goto('/')
+
+  // 編集済みにしたのは最新の 1 件だけ
+  await expect(page.getByText('編集済み')).toHaveCount(1)
+
+  const editedTweet = page.getByRole('article').filter({ hasText: `ツイート ${TOTAL_TWEETS}` })
+  await expect(editedTweet.getByText('編集済み')).toBeVisible()
 })
 
 test('loads older tweets while scrolling to the bottom', async ({ page }) => {

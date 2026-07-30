@@ -29,6 +29,10 @@ export const useAuthStore = defineStore('auth', () => {
   const isReady = ref(false)
 
   const isLoggedIn = computed(() => user.value !== null)
+
+  /** ログイン中のユーザの Firebase UID。未ログインなら null。ツイートの所有者判定に使う。 */
+  const uid = computed(() => user.value?.uid ?? null)
+
   const displayName = computed(() => user.value?.displayName || DEFAULT_DISPLAY_NAME)
   const photoUrl = computed(() => user.value?.photoURL ?? undefined)
 
@@ -116,6 +120,7 @@ export const useAuthStore = defineStore('auth', () => {
     isReady,
     isConfigured: isFirebaseConfigured,
     isLoggedIn,
+    uid,
     displayName,
     photoUrl,
     initialize,

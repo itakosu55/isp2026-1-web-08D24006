@@ -11,6 +11,7 @@ import api from '@/api/client'
 import TweetCard from '@/components/TweetCard.vue'
 import TweetComposer from '@/components/TweetComposer.vue'
 import type { Tweet } from '@/types/tweet'
+import { toErrorMessage } from '@/utils/error'
 
 /** 新着ツイートの有無を確認する間隔 (ミリ秒)。 */
 const POLLING_INTERVAL_MS = 30000
@@ -48,8 +49,19 @@ const idOldest = computed(() => tweets.value.at(-1)?.id ?? 0)
 let timerId: ReturnType<typeof setInterval> | undefined
 let observer: IntersectionObserver | undefined
 
-function toMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+/** 編集されたツイートを差し替える。 */
+function onTweetUpdated(updated: Tweet) {
+  tweets.value = tweets.value.map((tweet) => (tweet.id === updated.id ? updated : tweet))
+}
+
+/**
+ * 削除されたツイートをタイムラインから取り除く。
+ *
+ * 過去方向のカーソル (idOldest) は残ったツイートから計算し直されるため、
+ * 末尾が消えても次の読み込み位置がずれることはない。
+ */
+function onTweetDeleted(id: number) {
+  tweets.value = tweets.value.filter((tweet) => tweet.id !== id)
 }
 
 /** 未取得のツイートをまとめて取得し、タイムラインの先頭に足す。 */
@@ -74,7 +86,7 @@ async function updateTweets() {
   } catch (error) {
     toast.add({
       title: 'ツイートを取得できませんでした。',
-      description: toMessage(error),
+      description: toErrorMessage(error),
       color: 'error',
       icon: 'i-lucide-triangle-alert',
     })
@@ -121,7 +133,7 @@ async function loadOlderTweets() {
     // hasMoreTweets は倒さない。次にスクロールしたときに同じ位置から再挑戦できる。
     toast.add({
       title: '過去のツイートを取得できませんでした。',
-      description: toMessage(error),
+      description: toErrorMessage(error),
       color: 'error',
       icon: 'i-lucide-triangle-alert',
     })
@@ -141,7 +153,7 @@ async function checkTweets() {
 
     numPendingTweets.value = Number(response.data)
   } catch (error) {
-    console.warn('error get: ' + toMessage(error))
+    console.warn('error get: ' + toErrorMessage(error))
   }
 
   now.value = Date.now()
@@ -166,7 +178,7 @@ async function sendTweet() {
       title: isUnauthorized
         ? 'ログインの有効期限が切れました。ログインし直してください。'
         : '問題が発生しました。やりなおしてください。',
-      description: isUnauthorized ? undefined : toMessage(error),
+      description: isUnauthorized ? undefined : toErrorMessage(error),
       color: 'error',
       icon: 'i-lucide-triangle-alert',
     })
@@ -237,8 +249,16 @@ onUnmounted(() => {
           <p class="text-sm text-dimmed">最初のひとことを投稿してみましょう。</p>
         </div>
 
-        <TransitionGroup v-else name="tweet" tag="div" class="flex flex-col gap-3">
-          <TweetCard v-for="tweet in tweets" :key="tweet.id" :tweet="tweet" :now="now" />
+        <!-- 削除中のカードを絶対配置で抜き取るため、基準となる relative を置く。 -->
+        <TransitionGroup v-else name="tweet" tag="div" class="relative flex flex-col gap-3">
+          <TweetCard
+            v-for="tweet in tweets"
+            :key="tweet.id"
+            :tweet="tweet"
+            :now="now"
+            @updated="onTweetUpdated"
+            @deleted="onTweetDeleted"
+          />
         </TransitionGroup>
 
         <template v-if="isLoadingMore">
@@ -261,12 +281,24 @@ onUnmounted(() => {
 
 <style scoped>
 .tweet-move,
-.tweet-enter-active {
+.tweet-enter-active,
+.tweet-leave-active {
   transition: all 0.3s ease;
 }
 
 .tweet-enter-from {
   opacity: 0;
   transform: translateY(-0.5rem);
+}
+
+.tweet-leave-to {
+  opacity: 0;
+  transform: translateY(-0.5rem);
+}
+
+/* 消えていくカードを流れから外し、残りのカードが詰まる動きと重ならないようにする。 */
+.tweet-leave-active {
+  position: absolute;
+  width: 100%;
 }
 </style>
