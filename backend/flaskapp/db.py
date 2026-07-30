@@ -28,10 +28,20 @@ client = Cloudflare(api_token=CLOUDFLARE_API_TOKEN)
 
 # 投稿者は users から LEFT JOIN で引く。ユーザ機能の導入前に投稿されたツイートは
 # user_id が NULL なので、JOIN 後も author_name / author_photo_url は NULL のまま残る。
+#
+# いいねは相関サブクエリで数える。JOIN + GROUP BY でも書けるが、liked_by_me の判定と
+# 集約が混ざって読みにくくなるうえ、どちらの問い合わせも likes の主キー
+# (message_id, user_id) だけで解決できるため速度上の利点も無い。
+#
+# ★ この定数は SELECT 句にプレースホルダを 1 つ含む。SQL テキスト上では SELECT 句が
+#   WHERE より先に来るため、これを使うクエリは params の先頭に viewer_id を積むこと。
+#   忘れるとプレースホルダと値の数が合わずクエリごと失敗する。
 MESSAGE_COLUMNS = (
     "m.id, m.text, strftime('%Y-%m-%dT%H:%M:%fZ', m.ts) AS ts, "
     "strftime('%Y-%m-%dT%H:%M:%fZ', m.updated_at) AS updated_at, m.user_id, "
-    "u.display_name AS author_name, u.photo_url AS author_photo_url"
+    "u.display_name AS author_name, u.photo_url AS author_photo_url, "
+    "(SELECT COUNT(*) FROM likes l WHERE l.message_id = m.id) AS like_count, "
+    "EXISTS(SELECT 1 FROM likes v WHERE v.message_id = m.id AND v.user_id = ?) AS liked_by_me"
 )
 
 MESSAGE_FROM = "FROM messages m LEFT JOIN users u ON u.uid = m.user_id"
@@ -59,6 +69,27 @@ def _clampLimit(limit: int | None) -> int:
     return max(1, min(limit, MAX_PAGE_SIZE))
 
 
+def _viewerParam(viewer_id: str | None) -> str:
+    """MESSAGE_COLUMNS の liked_by_me に渡す値を作る。
+
+    D1 のプレースホルダには文字列しか渡せないため、未ログインは NULL ではなく空文字にする。
+    空文字の uid を持つユーザは存在しないので、liked_by_me は必ず 0 になる。
+    upsertUser が NULLIF(?, '') で使っているのと同じ考え方。
+    """
+    return viewer_id or ""
+
+
+def _toTweet(row: object) -> Tweet:
+    """D1 の 1 行を Tweet に整える。
+
+    SQLite の EXISTS は真偽値を 0/1 の整数で返すため、JSON に出す前に bool へ直す。
+    """
+    tweet = cast(Tweet, row)
+    tweet["liked_by_me"] = bool(tweet["liked_by_me"])
+
+    return tweet
+
+
 def insertMessage(message: str, user_id: str) -> None:
     client.d1.database.query(
         account_id=CLOUDFLARE_ACCOUNT_ID,
@@ -72,15 +103,20 @@ def getMessages(
     from_id: int | None = None,
     before_id: int | None = None,
     limit: int | None = None,
+    viewer_id: str | None = None,
 ) -> list[Tweet]:
     """ツイートを新しい順に取得する。
 
     :param from_id: この id 以降 (新着の取得に使う)
     :param before_id: この id より前 (過去に遡る無限スクロールに使う)
     :param limit: 取得件数
+    :param viewer_id: 見ている人の UID。liked_by_me の判定に使う。未ログインなら None
     """
     conditions: list[str] = [NOT_DELETED]
-    params: list[str] = []
+
+    # MESSAGE_COLUMNS の liked_by_me が SELECT 句でプレースホルダを 1 つ使う。
+    # SELECT は WHERE より先に評価されるため、viewer は必ず params の先頭に積む。
+    params: list[str] = [_viewerParam(viewer_id)]
 
     # JOIN で users も参照するため、どちらのテーブルの id かを m. で明示する。
     if from_id is not None:
@@ -100,27 +136,19 @@ def getMessages(
         f"ORDER BY m.id DESC LIMIT {_clampLimit(limit)}"
     )
 
-    # 絞り込みが無いときは params を渡さない (従来の呼び出しと同じ形にしておく)。
-    if params:
-        response = client.d1.database.query(
-            account_id=CLOUDFLARE_ACCOUNT_ID,
-            database_id=CLOUDFLARE_D1_DATABASE_ID,
-            sql=sql,
-            params=params,
-        )
-    else:
-        response = client.d1.database.query(
-            account_id=CLOUDFLARE_ACCOUNT_ID,
-            database_id=CLOUDFLARE_D1_DATABASE_ID,
-            sql=sql,
-        )
+    response = client.d1.database.query(
+        account_id=CLOUDFLARE_ACCOUNT_ID,
+        database_id=CLOUDFLARE_D1_DATABASE_ID,
+        sql=sql,
+        params=params,
+    )
 
     result = response.result[0].results
 
     if result is None:
         return []
 
-    return [cast(Tweet, row) for row in result]
+    return [_toTweet(row) for row in result]
 
 
 def getMessageCount(from_id: int | None = None) -> int:
@@ -151,13 +179,17 @@ def getMessageCount(from_id: int | None = None) -> int:
     return row["count"]
 
 
-def getMessage(message_id: int) -> Tweet | None:
-    """ツイートを 1 件取得する。存在しないか削除済みなら None。"""
+def getMessage(message_id: int, viewer_id: str | None = None) -> Tweet | None:
+    """ツイートを 1 件取得する。存在しないか削除済みなら None。
+
+    :param viewer_id: 見ている人の UID。liked_by_me の判定に使う。未ログインなら None
+    """
     response = client.d1.database.query(
         account_id=CLOUDFLARE_ACCOUNT_ID,
         database_id=CLOUDFLARE_D1_DATABASE_ID,
         sql=f"SELECT {MESSAGE_COLUMNS} {MESSAGE_FROM} WHERE m.id = ? AND {NOT_DELETED}",
-        params=[str(message_id)],
+        # MESSAGE_COLUMNS のプレースホルダが先に来るので viewer を先頭に置く。
+        params=[_viewerParam(viewer_id), str(message_id)],
     )
 
     result = response.result[0].results
@@ -165,7 +197,7 @@ def getMessage(message_id: int) -> Tweet | None:
     if not result:
         return None
 
-    return cast(Tweet, result[0])
+    return _toTweet(result[0])
 
 
 def getMessageOwner(message_id: int) -> MessageOwner | None:
@@ -216,6 +248,31 @@ def softDeleteMessage(message_id: int, user_id: str) -> None:
             f"UPDATE messages SET deleted_at = {NOW} "
             "WHERE id = ? AND user_id = ? AND deleted_at IS NULL"
         ),
+        params=[str(message_id), user_id],
+    )
+
+
+def likeMessage(message_id: int, user_id: str) -> None:
+    """ツイートにいいねを付ける。既に付いていれば何もしない (冪等)。
+
+    INSERT OR IGNORE でも同じことは書けるが、そちらは主キーの衝突以外の失敗まで
+    握り潰してしまう。ここで見逃したいのは「もう押してある」ときだけなので、
+    衝突だけを対象にする ON CONFLICT DO NOTHING を使う。
+    """
+    client.d1.database.query(
+        account_id=CLOUDFLARE_ACCOUNT_ID,
+        database_id=CLOUDFLARE_D1_DATABASE_ID,
+        sql="INSERT INTO likes (message_id, user_id) VALUES(?, ?) ON CONFLICT DO NOTHING",
+        params=[str(message_id), user_id],
+    )
+
+
+def unlikeMessage(message_id: int, user_id: str) -> None:
+    """いいねを外す。押していなければ何もしない (冪等)。"""
+    client.d1.database.query(
+        account_id=CLOUDFLARE_ACCOUNT_ID,
+        database_id=CLOUDFLARE_D1_DATABASE_ID,
+        sql="DELETE FROM likes WHERE message_id = ? AND user_id = ?",
         params=[str(message_id), user_id],
     )
 

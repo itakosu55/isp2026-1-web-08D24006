@@ -14,6 +14,10 @@ class Tweet(TypedDict):
     """users から JOIN した表示名。投稿者が不明なら None (「名無しのワニ」として表示する)。"""
     author_photo_url: str | None
     """users から JOIN したアバターの URL。未設定なら None。"""
+    like_count: int
+    """このツイートに付いているいいねの数。"""
+    liked_by_me: bool
+    """いま見ている人がこのツイートにいいねしているか。未ログインなら常に False。"""
 
 
 class MessageOwner(TypedDict):

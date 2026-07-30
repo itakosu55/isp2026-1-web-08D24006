@@ -43,9 +43,48 @@ firebase_admin.initialize_app(
 )
 
 
+def _hasBearer() -> bool:
+    return request.headers.get("Authorization", "").startswith(BEARER_PREFIX)
+
+
+def _verifiedClaims() -> dict[str, Any] | None:
+    """Authorization ヘッダの ID トークンを検証して claims を返す。
+
+    ヘッダが無い・形式が違う・署名が不正・期限切れ・プロジェクト不一致のいずれでも None を返す。
+    その None を拒否として扱うか匿名として扱うかは、呼び出し側のデコレータが決める。
+    """
+    if not _hasBearer():
+        return None
+
+    header = request.headers.get("Authorization", "")
+    token = header[len(BEARER_PREFIX) :].strip()
+
+    try:
+        return auth.verify_id_token(token)
+    except Exception:
+        # 署名不正・期限切れ・プロジェクト不一致などをまとめて「検証できなかった」として扱う。
+        # 失敗の理由を返すと総当たりの手掛かりになるため、詳細は伝えない。
+        return None
+
+
 def currentUser() -> dict[str, Any]:
-    """requireAuth が検証したトークンの claims を返す。"""
+    """requireAuth が検証したトークンの claims を返す。
+
+    requireAuth を通ったビューからのみ呼ぶこと。optionalAuth では claims が無いことがあり、
+    その場合は viewerUid() を使う。
+    """
     return g.user
+
+
+def viewerUid() -> str | None:
+    """いま見ている人の Firebase UID。未ログイン、または認証を通していないなら None。
+
+    optionalAuth の下でも安全に呼べる。誰が見ているかで応答が変わる公開エンドポイント
+    (タイムラインの liked_by_me など) はこちらを使う。
+    """
+    claims = g.get("user")
+
+    return None if claims is None else claims["uid"]
 
 
 def requireAuth(view: Callable[..., Any]) -> Callable[..., Any]:
@@ -57,19 +96,32 @@ def requireAuth(view: Callable[..., Any]) -> Callable[..., Any]:
 
     @wraps(view)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        header = request.headers.get("Authorization", "")
-
-        if not header.startswith(BEARER_PREFIX):
+        if not _hasBearer():
             return jsonify({"error": "認証が必要です。"}), 401
 
-        token = header[len(BEARER_PREFIX) :].strip()
+        claims = _verifiedClaims()
 
-        try:
-            g.user = auth.verify_id_token(token)
-        except Exception:
-            # 署名不正・期限切れ・プロジェクト不一致などをまとめて 401 として扱う。
-            # 失敗の理由を返すと総当たりの手掛かりになるため、詳細は伝えない。
+        if claims is None:
             return jsonify({"error": "認証情報が正しくありません。"}), 401
+
+        g.user = claims
+
+        return view(*args, **kwargs)
+
+    return wrapper
+
+
+def optionalAuth(view: Callable[..., Any]) -> Callable[..., Any]:
+    """トークンがあれば使い、無ければ匿名のままビューを呼ぶデコレータ。
+
+    トークンが不正・期限切れでも 401 にはせず匿名として扱う。閲覧は誰にでも許す仕様なので、
+    トークンが古いだけでタイムラインが読めなくなるのは筋が通らない。ログイン中の利用者に
+    追加の情報を載せるだけの用途に使い、書き込みには必ず requireAuth を使うこと。
+    """
+
+    @wraps(view)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        g.user = _verifiedClaims()
 
         return view(*args, **kwargs)
 

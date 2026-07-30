@@ -63,6 +63,35 @@ def _rejectUnlessOwn(tweet_id: int) -> tuple[Response, int] | None:
     return None
 
 
+def _respondWithLike(tweet_id: int, liked: bool) -> tuple[Response, int] | Response:
+    """いいねを付け外しして、更新後のツイートを返す。
+
+    投稿者の確認はしない。いいねは他人のツイートに対してこそ行う操作なので、編集・削除と違って
+    _rejectUnlessOwn は使わない (自分のツイートにいいねすることも許す)。
+
+    更新後のツイート全体を返すのは PATCH /api/tweet/<id> と同じ形。いいね数の権威をサーバ側に
+    置けるので、フロントエンドは応答をそのまま差し替えるだけで済む。
+    """
+    # 存在の確認と論理削除の確認を兼ねる。消えたツイートにはいいねを付けられない。
+    if db.getMessageOwner(tweet_id) is None:
+        return jsonify({"error": "ツイートが見つかりません。"}), 404
+
+    uid = auth.currentUser()["uid"]
+
+    if liked:
+        db.likeMessage(tweet_id, uid)
+    else:
+        db.unlikeMessage(tweet_id, uid)
+
+    updated = db.getMessage(tweet_id, uid)
+
+    if updated is None:
+        # 存在を確かめてから読み直すまでの間に、別の経路で削除された場合。
+        return jsonify({"error": "ツイートが見つかりません。"}), 404
+
+    return jsonify(updated)
+
+
 @app.route("/")
 def index():
     return "Flask is working!!!"
@@ -86,7 +115,12 @@ def post_tweet():
 
 
 @app.route("/api/tweet", methods=["GET"])
+@auth.optionalAuth
 def get_tweet():
+    """タイムラインを返す。閲覧は認証不要。
+
+    ログイン中ならトークンから利用者を割り出し、各ツイートの liked_by_me に反映する。
+    """
     try:
         from_id = _getIntArg("from_id")
         before_id = _getIntArg("before_id")
@@ -96,7 +130,12 @@ def get_tweet():
             {"error": "from_id, before_id, limit には整数を指定してください。"}
         ), 400
 
-    messages = db.getMessages(from_id=from_id, before_id=before_id, limit=limit)
+    messages = db.getMessages(
+        from_id=from_id,
+        before_id=before_id,
+        limit=limit,
+        viewer_id=auth.viewerUid(),
+    )
     return jsonify(messages)
 
 
@@ -116,7 +155,7 @@ def patch_tweet(tweet_id: int):
 
     db.updateMessage(tweet_id, auth.currentUser()["uid"], message)
 
-    updated = db.getMessage(tweet_id)
+    updated = db.getMessage(tweet_id, auth.currentUser()["uid"])
 
     if updated is None:
         # 所有者を確かめてから更新するまでの間に、別の経路で削除された場合。
@@ -137,6 +176,20 @@ def delete_tweet(tweet_id: int):
     db.softDeleteMessage(tweet_id, auth.currentUser()["uid"])
 
     return jsonify({"success": True})
+
+
+@app.route("/api/tweet/<int:tweet_id>/like", methods=["POST"])
+@auth.requireAuth
+def post_like(tweet_id: int):
+    """ツイートにいいねを付ける。既に押していれば何もしない (冪等)。"""
+    return _respondWithLike(tweet_id, liked=True)
+
+
+@app.route("/api/tweet/<int:tweet_id>/like", methods=["DELETE"])
+@auth.requireAuth
+def delete_like(tweet_id: int):
+    """いいねを外す。押していなければ何もしない (冪等)。"""
+    return _respondWithLike(tweet_id, liked=False)
 
 
 @app.route("/api/tweet/count", methods=["GET"])
