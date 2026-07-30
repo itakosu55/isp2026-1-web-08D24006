@@ -6,6 +6,9 @@ const TOTAL_TWEETS = 25
 /** フロントエンドの PAGE_SIZE と揃える。 */
 const PAGE_SIZE = 10
 
+/** 最新の 1 件にだけ付けておくいいねの数。0 件との表示の違いを確かめるために使う。 */
+const LIKE_COUNT = 3
+
 /**
  * id が TOTAL_TWEETS〜1 のダミーツイート。バックエンドと同じく新しい順に並ぶ。
  *
@@ -25,6 +28,9 @@ const allTweets = Array.from({ length: TOTAL_TWEETS }, (_, index) => {
     user_id: null,
     author_name: null,
     author_photo_url: null,
+    // いいねも最新の 1 件にだけ付けておく。テストは未ログインで走るため liked_by_me は常に false。
+    like_count: index === 0 ? LIKE_COUNT : 0,
+    liked_by_me: false,
   }
 })
 
@@ -126,6 +132,52 @@ test('marks an edited tweet as edited', async ({ page }) => {
 
   const editedTweet = page.getByRole('article').filter({ hasText: `ツイート ${TOTAL_TWEETS}` })
   await expect(editedTweet.getByText('編集済み')).toBeVisible()
+})
+
+test('shows the like count only on tweets that have one', async ({ page }) => {
+  await mockTweetApi(page)
+
+  await page.goto('/')
+
+  const articles = page.getByRole('article')
+
+  // いいねが付いているのは最新の 1 件だけ
+  await expect(
+    articles.filter({ hasText: `ツイート ${TOTAL_TWEETS}` }).getByRole('button', { name: 'いいねする' }),
+  ).toHaveText(String(LIKE_COUNT))
+
+  // 0 件のツイートには数字を出さない (ハートだけを置く)
+  await expect(
+    articles.filter({ hasText: `ツイート ${TOTAL_TWEETS - 1}` }).getByRole('button', { name: 'いいねする' }),
+  ).toHaveText('')
+})
+
+// いいねはログインした人にだけ許す。未ログインでは API を叩かず、その場でログインを促す。
+// ログイン後のトグルまで通すには Firebase Auth Emulator が必要なので、ここでは扱わない。
+test('prompts for login when liking a tweet while signed out', async ({ page }) => {
+  await mockTweetApi(page)
+
+  const likeRequests: string[] = []
+
+  // mockTweetApi より後に登録することで、いいねの URL はこちらが先に受け取る。
+  await page.route('**/api/tweet/*/like', async (route) => {
+    likeRequests.push(route.request().url())
+    await route.fulfill({ status: 401, json: { error: '認証が必要です。' } })
+  })
+
+  await page.goto('/')
+
+  const newest = page.getByRole('article').filter({ hasText: `ツイート ${TOTAL_TWEETS}` })
+  const likeButton = newest.getByRole('button', { name: 'いいねする' })
+
+  await likeButton.click()
+
+  // 同じ文言が読み上げ用の領域にも入るため、トーストのタイトルだけを完全一致で指す。
+  await expect(page.getByText('ログインするといいねできます。', { exact: true })).toBeVisible()
+
+  // API は呼ばれず、いいね数も変わらない
+  expect(likeRequests).toHaveLength(0)
+  await expect(likeButton).toHaveText(String(LIKE_COUNT))
 })
 
 test('loads older tweets while scrolling to the bottom', async ({ page }) => {

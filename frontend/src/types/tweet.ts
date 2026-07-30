@@ -12,4 +12,8 @@ export interface Tweet {
   author_name: string | null
   /** users から JOIN したアバターの URL。未設定なら null。 */
   author_photo_url: string | null
+  /** このツイートに付いているいいねの数。 */
+  like_count: number
+  /** いま見ている人がこのツイートにいいねしているか。未ログインなら常に false。 */
+  liked_by_me: boolean
 }

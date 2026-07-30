@@ -22,3 +22,18 @@ export const isFirebaseConfigured = Object.values(config).every(
 )
 
 export const auth: Auth | null = isFirebaseConfigured ? getAuth(initializeApp(config)) : null
+
+/**
+ * Firebase がログイン状態を復元し終えるまで待つ。
+ *
+ * ログイン状態は IndexedDB に保存されていて、その読み出しは非同期に行われる。
+ * そのためページを開いた直後の auth.currentUser は、ログイン済みであっても一時的に null になる。
+ * これを未ログインと取り違えると、最初のリクエストだけトークンを付けずに送ってしまい、
+ * サーバからは匿名として扱われる。
+ *
+ * 判定が済んだあとは即座に解決するので、何度呼んでも待たされることはない。
+ * 設定が無い環境 (CI など) では Auth 自体が存在しないため、待たずに確定させる。
+ */
+export function waitForAuthReady(): Promise<void> {
+  return auth?.authStateReady() ?? Promise.resolve()
+}

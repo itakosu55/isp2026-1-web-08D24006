@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import UAvatar from '@nuxt/ui/components/Avatar.vue'
 import UButton from '@nuxt/ui/components/Button.vue'
@@ -35,6 +36,7 @@ const emit = defineEmits<{
 }>()
 
 const toast = useToast()
+const router = useRouter()
 const authStore = useAuthStore()
 
 const isEditing = ref(false)
@@ -42,6 +44,7 @@ const draft = ref('')
 const isSaving = ref(false)
 const isDeleting = ref(false)
 const isConfirmOpen = ref(false)
+const isLiking = ref(false)
 
 // ユーザ機能の導入前に投稿されたツイートは user_id が NULL で、JOIN しても
 // 投稿者が引けない。その場合は「名無しのワニ」として扱う。
@@ -58,6 +61,9 @@ const editedTime = computed(() =>
 
 // 投稿者が NULL のツイートは誰のものでもないため、操作の対象にしない。
 const isOwn = computed(() => props.tweet.user_id !== null && props.tweet.user_id === authStore.uid)
+
+// 色と塗りつぶしだけでは読み上げに伝わらないため、ボタンのラベルも状態に応じて変える。
+const likeLabel = computed(() => (props.tweet.liked_by_me ? 'いいねを取り消す' : 'いいねする'))
 
 // サロゲートペア (絵文字など) を 1 文字として数える。
 const draftLength = computed(() => [...draft.value].length)
@@ -150,6 +156,78 @@ async function saveEdit() {
     })
   } finally {
     isSaving.value = false
+  }
+}
+
+/**
+ * いいねを付け外しする。
+ *
+ * 応答を待ってから見た目を変えるとハートが遅れて動くため、押した時点で先に反映し、
+ * 応答が返ったらサーバの値で確定させる (他の人のいいねもこのときに反映される)。
+ * 失敗したら元のツイートを送り直して巻き戻す。専用の state を増やさずに済むよう、
+ * どの段階でも既存の updated イベントに載せて親に伝える。
+ */
+async function toggleLike() {
+  if (!authStore.isLoggedIn) {
+    toast.add({
+      title: 'ログインするといいねできます。',
+      color: 'info',
+      icon: 'i-lucide-heart',
+      actions: [
+        {
+          label: 'ログイン',
+          color: 'neutral',
+          variant: 'outline',
+          onClick: () => {
+            router.push({ name: 'login' })
+          },
+        },
+      ],
+    })
+
+    return
+  }
+
+  if (isLiking.value) {
+    return
+  }
+
+  // 巻き戻し用に、書き換える前のツイートを控えておく。
+  const original = props.tweet
+  const nextLiked = !original.liked_by_me
+
+  emit('updated', {
+    ...original,
+    liked_by_me: nextLiked,
+    like_count: original.like_count + (nextLiked ? 1 : -1),
+  })
+
+  isLiking.value = true
+
+  try {
+    const response = nextLiked
+      ? await api.post<Tweet>(`/api/tweet/${original.id}/like`)
+      : await api.delete<Tweet>(`/api/tweet/${original.id}/like`)
+
+    emit('updated', response.data)
+  } catch (error) {
+    // 対象が既に無いならタイムラインからも取り除く。それ以外は押す前の状態に戻す。
+    if (isGone(error)) {
+      emit('deleted', original.id)
+    } else {
+      emit('updated', original)
+    }
+
+    toast.add({
+      ...describeError(
+        error,
+        nextLiked ? 'いいねできませんでした。' : 'いいねを取り消せませんでした。',
+      ),
+      color: 'error',
+      icon: 'i-lucide-triangle-alert',
+    })
+  } finally {
+    isLiking.value = false
   }
 }
 
@@ -269,7 +347,48 @@ async function deleteTweet() {
           </div>
         </div>
 
-        <p v-else class="mt-1 break-words whitespace-pre-wrap text-default">{{ tweet.text }}</p>
+        <template v-else>
+          <p class="mt-1 break-words whitespace-pre-wrap text-default">{{ tweet.text }}</p>
+
+          <!-- 未ログインでもいいね数は見える。押したときにだけログインを促す。 -->
+          <div class="mt-2 flex items-center">
+            <UButton
+              :color="tweet.liked_by_me ? 'error' : 'neutral'"
+              variant="ghost"
+              size="xs"
+              :aria-label="likeLabel"
+              :aria-pressed="tweet.liked_by_me"
+              class="gap-1.5"
+              @click="toggleLike"
+            >
+              <!--
+                いいね済みは塗りつぶしで示す。lucide にハートの塗りつぶし版は無く、アイコンは
+                ビルド時にバンドルされるため他のアイコンセットも混ぜられない。そこで lucide の
+                heart と同じパスを直接描き、fill だけを切り替えている (形は他のアイコンと揃う)。
+              -->
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                :fill="tweet.liked_by_me ? 'currentColor' : 'none'"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="size-4 shrink-0 transition-transform duration-200"
+                :class="{ 'scale-110': tweet.liked_by_me }"
+                aria-hidden="true"
+              >
+                <path
+                  d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676a.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"
+                />
+              </svg>
+
+              <span v-if="tweet.like_count > 0" class="text-sm tabular-nums">
+                {{ tweet.like_count }}
+              </span>
+            </UButton>
+          </div>
+        </template>
       </div>
     </div>
 
