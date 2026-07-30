@@ -15,7 +15,9 @@ locals {
     "roles/secretmanager.admin",            # シークレットの箱と IAM
     "roles/iam.serviceAccountAdmin",        # 実行時 SA の作成・更新
     "roles/serviceusage.serviceUsageAdmin", # google_project_service
-    "roles/firebase.admin",                 # Firebase 有効化と Hosting サイト
+    # Firebase の有効化と Hosting サイト。Identity Platform (Authentication) の
+    # 設定に必要な firebaseauth.configs.* もこのロールに含まれる。
+    "roles/firebase.admin",
   ])
 }
 

@@ -27,3 +27,8 @@ variable "d1_database_id" {
   description = "バックエンドが参照する Cloudflare D1 のデータベース ID"
   type        = string
 }
+
+variable "firebase_project_id" {
+  description = "ID トークンの検証先となる Firebase プロジェクト ID"
+  type        = string
+}

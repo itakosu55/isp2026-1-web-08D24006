@@ -131,6 +131,14 @@ resource "google_cloud_run_v2_service" "backend" {
         value = var.d1_database_id
       }
 
+      # ID トークンの検証に使う。これも資格情報ではなく識別子なので平文で渡す。
+      # 検証は Google の公開鍵を取得して署名を確かめるだけなので、
+      # 実行サービスアカウントに追加の権限は要らない。
+      env {
+        name  = "FIREBASE_PROJECT_ID"
+        value = var.firebase_project_id
+      }
+
       startup_probe {
         failure_threshold = 1
         period_seconds    = 240

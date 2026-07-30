@@ -7,6 +7,8 @@ locals {
     "firebase.googleapis.com",
     "firebasehosting.googleapis.com",
     "iam.googleapis.com",
+    # Firebase Authentication の実体。
+    "identitytoolkit.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
     "serviceusage.googleapis.com",
@@ -42,6 +44,9 @@ module "backend" {
   # ここが Terraform 化の本命。D1 の ID を Cloud Run の環境変数へ直接配線する。
   d1_database_id = module.database.database_id
 
+  # ID トークンの検証先となる Firebase プロジェクト。
+  firebase_project_id = var.gcp_project_id
+
   depends_on = [google_project_service.enabled]
 }
 
@@ -52,6 +57,15 @@ module "frontend" {
   site_id    = var.gcp_project_id
 
   depends_on = [google_project_service.enabled]
+}
+
+module "auth" {
+  source = "./modules/auth"
+
+  project_id = var.gcp_project_id
+
+  # Identity Platform は Firebase プロジェクトが出来てから設定する。
+  depends_on = [google_project_service.enabled, module.frontend]
 }
 
 module "cicd" {
