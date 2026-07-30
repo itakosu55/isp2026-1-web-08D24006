@@ -1,0 +1,7 @@
+# ローカルで terraform を実行するときは、このファイルを terraform.tfvars に
+# コピーして値を埋める（terraform.tfvars は .gitignore 済み）。
+# CI/CD 側は .github/workflows/terraform.yml が TF_VAR_* 環境変数で渡す。
+
+gcp_project_id        = "wanitter-749a3"
+cloudflare_account_id = "YOUR_CLOUDFLARE_ACCOUNT_ID"
+cloudflare_api_token  = "YOUR_CLOUDFLARE_API_TOKEN"
