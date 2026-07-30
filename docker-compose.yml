@@ -21,7 +21,6 @@ services:
     build: ./backend
     volumes:
       - ./backend/flaskapp:/app
-    command: uwsgi --ini /app/uwsgi.ini
     container_name: backend_container
     ports:
       - "3031:3031"
@@ -29,6 +28,7 @@ services:
       - ./backend/flaskapp/.env
     environment:
       TZ: "Asia/Tokyo"
+      PORT: 3031
     networks:
       - waninet
 
