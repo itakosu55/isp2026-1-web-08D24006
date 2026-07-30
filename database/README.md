@@ -32,6 +32,12 @@ npx wrangler d1 migrations create wanitter-database <変更内容>
 
 `migrations/` に連番付きの空ファイルが作られるので、そこに SQL を書く。
 
-SQLite の制約として、`ALTER TABLE` では列の型変更・制約変更ができない。その場合は
+既定値が NULL の列を足すだけなら `ALTER TABLE ... ADD COLUMN` で済み、既存の行は
+そのまま残る（`0003_add_users.sql` が実例）。
+
+一方、SQLite の制約として `ALTER TABLE` では列の型変更・制約変更ができない。その場合は
 新しいテーブルを作って `INSERT INTO ... SELECT` でデータを移し、旧テーブルを
-`DROP` して `RENAME` する（`0002_change_ts_to_datetime.sql` が実例）。
+`DROP` して `RENAME` する。
+
+なお `0001` と `0002` は `DROP TABLE` から始まっており、この作法に従っていない。
+本番にデータが入る前だったため問題にはならなかったが、以後は踏襲しないこと。
