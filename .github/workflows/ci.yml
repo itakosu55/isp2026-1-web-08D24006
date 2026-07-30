@@ -2,6 +2,7 @@ name: CI
 
 on:
   workflow_dispatch:
+  workflow_call:
 
   # GitHub Actions の使用が許可されていないため、PR 作成時の自動実行は無効化
   # pull_request:
@@ -11,6 +12,9 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  D1_DATABASE_NAME: wanitter-database
 
 jobs:
   frontend:
@@ -114,3 +118,70 @@ jobs:
 
       # - name: Unit Test
       #   run: pytest
+
+  backend-image:
+    name: Backend Image
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+
+    env:
+      # Dockerfile が RUN --mount=type=bind を使っているため BuildKit が必須。
+      DOCKER_BUILDKIT: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t flask-backend-service:ci ./backend
+
+      # db.py は import 時に環境変数の存在を要求するため、ダミー値を渡す。
+      - name: Import Check
+        run: |
+          docker run --rm \
+            -e CLOUDFLARE_API_TOKEN=dummy \
+            -e CLOUDFLARE_ACCOUNT_ID=dummy \
+            -e CLOUDFLARE_D1_DATABASE_ID=dummy \
+            flask-backend-service:ci \
+            python -c "import wsgi"
+
+  # マイグレーションはローカルの D1（.wrangler/state）に対して適用
+  database:
+    name: Database
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./database
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: List migrations
+        run: npx --yes wrangler@4 d1 migrations list "${D1_DATABASE_NAME}" --local
+
+      - name: Apply migrations
+        run: npx --yes wrangler@4 d1 migrations apply "${D1_DATABASE_NAME}" --local
+
+      - name: Verify no pending migrations
+        run: |
+          output="$(npx --yes wrangler@4 d1 migrations list "${D1_DATABASE_NAME}" --local 2>&1)"
+          echo "${output}"
+          if ! grep -q "No migrations to apply" <<<"${output}"; then
+            echo "::error::未適用のマイグレーションが残っています"
+            exit 1
+          fi
+
+  infra:
+    name: Infrastructure
+    uses: ./.github/workflows/terraform.yml
+    with:
+      apply: false
+    secrets: inherit
