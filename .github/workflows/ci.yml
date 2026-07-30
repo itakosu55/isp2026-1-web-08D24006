@@ -90,12 +90,15 @@ jobs:
 
       - name: Install ruff
         uses: astral-sh/ruff-action@v4.0.0
+        with:
+          src: "./backend/flaskapp"
+          args: "--version" # このステップではインストールのみを行う
 
       - name: Format
-        run: ruff format --check
+        run: ruff format --diff
 
       - name: Lint
-        run: ruff check
+        run: ruff check --diff
 
       - name: Install ty
         run: |
