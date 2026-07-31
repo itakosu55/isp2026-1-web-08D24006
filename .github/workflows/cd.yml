@@ -172,23 +172,27 @@ jobs:
           fi
 
           check() {
-            local url="$1"
+            local url="$1" pattern="${2:-}"
+            local status=""
+            local body="${RUNNER_TEMP:-/tmp}/verify-body"
+
             for attempt in $(seq 1 10); do
-              status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "${url}" || echo "000")"
-              if [ "${status}" = "200" ]; then
+              status="$(curl -sS -o "${body}" -w '%{http_code}' --max-time 30 "${url}" || echo "000")"
+              if [ "${status}" = "200" ] && { [ -z "${pattern}" ] || grep -qE "${pattern}" "${body}"; }; then
                 echo "✅ ${url} -> ${status}"
                 return 0
               fi
               echo "⏳ ${url} -> ${status} (${attempt}/10)"
               sleep 15
             done
-            echo "::error::${url} が 200 を返しませんでした（最後の応答: ${status}）"
+            echo "::error::${url} が期待した応答を返しませんでした（最後の応答: ${status}）"
             return 1
           }
 
           check "${FRONTEND_URL}"
-          check "${FRONTEND_URL}/api"
-          check "${BACKEND_URL}/api"
+          check "${FRONTEND_URL}/api/tweet/count" '^[0-9]+$'
+
+          check "${BACKEND_URL}/api" '^API is working'
 
       - name: Write summary
         if: ${{ always() }}
