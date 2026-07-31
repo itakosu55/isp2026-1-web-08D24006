@@ -29,7 +29,7 @@ resource "google_artifact_registry_repository" "backend" {
     action = "KEEP"
 
     most_recent_versions {
-      keep_count = 3
+      keep_count = 5
     }
   }
 
@@ -38,7 +38,8 @@ resource "google_artifact_registry_repository" "backend" {
     action = "DELETE"
 
     condition {
-      older_than = "2592000s" # 30 日
+      tag_state  = "ANY"
+      older_than = "86400s" # 1 日
     }
   }
 }

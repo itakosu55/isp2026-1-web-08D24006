@@ -88,9 +88,12 @@ jobs:
         run: |
           echo "ref=${GCP_REGION}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${ARTIFACT_REPOSITORY}/${BACKEND_SERVICE}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
 
+      # Artifact Registry のクリーンアップポリシーを意図どおりに効かせるため、--provenance=false を指定。
+      # BuildKit は既定で provenance の attestation を付け、1 回のビルドで index・イメージ・attestation の
+      # 3 つの version が積まれる。
       - name: Build and push
         run: |
-          docker build -t "${{ steps.image.outputs.ref }}" ./backend
+          docker build --provenance=false -t "${{ steps.image.outputs.ref }}" ./backend
           docker push "${{ steps.image.outputs.ref }}"
 
   deploy-infra:
