@@ -1,0 +1,46 @@
+@startuml
+title データベーススキーマ (Cloudflare D1 / SQLite)
+
+hide circle
+skinparam linetype ortho
+
+entity "users" as users {
+  * uid : TEXT <<PK>>
+  --
+  * display_name : TEXT
+  photo_url : TEXT
+  created_at : TEXT
+}
+
+entity "messages" as messages {
+  * id : INTEGER <<PK, AUTOINCREMENT>>
+  --
+  * text : TEXT
+  * ts : TEXT
+  updated_at : TEXT
+  deleted_at : TEXT
+  user_id : TEXT <<FK>>
+}
+
+entity "likes" as likes {
+  * message_id : INTEGER <<PK, FK>>
+  * user_id : TEXT <<PK, FK>>
+  --
+  created_at : TEXT
+}
+
+users ||--o{ messages : "投稿する\n(user_id は NULL 可)"
+users ||--o{ likes
+messages ||--o{ likes
+
+note bottom of messages
+  updated_at が NULL なら未編集、
+  deleted_at が NULL なら未削除。
+  削除は行を消さない (論理削除)。
+end note
+
+note bottom of likes
+  複合主キーが二重いいねを防ぐ。
+end note
+
+@enduml

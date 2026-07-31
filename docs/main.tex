@@ -1,0 +1,1219 @@
+\documentclass[dvipdfmx, a4paper]{jsarticle}
+
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage{xurl}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{float}
+\usepackage{caption}
+\captionsetup{justification=centering}
+
+\usepackage{listings,jlisting}
+\usepackage{svg}
+\svgsetup{inkscapelatex=false}
+
+\usepackage{hyperref}
+% pLaTeX + dvipdfmx で日本語のしおりを正しく出力するために必要。
+\usepackage{pxjahyper}
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black,
+  pdftitle={情報システム工学演習I Web Service レポート},
+  pdfauthor={板谷 康介},
+  bookmarksnumbered=true,
+}
+
+\lstset{
+  basicstyle={\ttfamily\small},
+  identifierstyle={\small},
+  commentstyle={\small\itshape\color{gray}},
+  keywordstyle={\small\bfseries},
+  stringstyle={\small\ttfamily},
+  frame={tb},
+  breaklines=true,
+  columns=[l]{fullflexible},
+  numbers=left,
+  numberstyle={\scriptsize},
+  numbersep=1zw,
+  xleftmargin=2zw,
+  stepnumber=1,
+  lineskip=-0.5ex,
+  upquote=true,
+  captionpos=b
+}
+
+% --- 補助マクロ ---
+% PlantUML から書き出した SVG を貼る。
+% VS Code の PlantUML 拡張機能で plantuml/<名前>.puml を SVG に書き出すと
+% out/plantuml/<名前>/<名前>.svg に置かれる。
+\newcommand{\pumlfig}[2][0.85\textwidth]{%
+    {\includesvg[width=#1]{out/plantuml/#2/#2.svg}}%
+}
+
+% スクリーンショットを貼る。
+\newcommand{\shot}[2][0.68\textwidth]{%
+    {\includegraphics[width=#1]{fig/#2}}%
+}
+
+\setcounter{tocdepth}{2}
+
+\begin{document}
+
+\begin{center}
+  \vspace*{1cm}
+  {\huge 電子情報工学科} \\
+  \vspace{0.7cm}
+  {\huge 情報システム工学演習I 報告} \\
+  \vspace{2.1cm}
+  {\large 課　　題　　題　　目} \\
+  \vspace{1.5cm}
+  \underline{\huge Web Service} \\
+  \vspace{0.7cm}
+  \underline{基礎課題・発展課題}
+\end{center}
+
+\vfill
+
+\begin{center}
+  {\Large 報　告　者} \\
+  \vspace{1cm}
+  \underline{\large 08D24006番 板谷 康介（情報システム工学コース）} \\
+  \vspace{1cm}
+  \underline{\large 電子メールアドレス: u713551d@ecs.osaka-u.ac.jp}
+\end{center}
+
+\vfill
+
+\begin{center}
+  \large 2026年7月31日 \\
+  \vspace{0.7cm}
+  \Large 大阪大学工学部電子情報工学科
+\end{center}
+
+\newpage
+\tableofcontents
+\newpage
+
+
+%% ===================================================================
+\section{はじめに}
+%% ===================================================================
+
+\subsection{本レポートの構成}
+
+本レポートは、Wanitter 基本サービスをインターネット上に構築して公開する基礎課題と、
+それを独自に拡張する発展課題の両方を報告するものである。
+
+第\ref{sec:env}章で構築した環境を、第\ref{sec:verify}章でインターネット上で動作していることを
+確認した方法と結果を述べる（基礎課題）。
+第\ref{sec:overview}章で拡張の全体像を示したうえで、第\ref{sec:ext-design}章から
+第\ref{sec:ext-infra}章で個々の拡張について、設計の意図・実装・動作を確認した方法を述べる（発展課題）。
+第\ref{sec:discussion}章で考察と残課題を、第\ref{sec:conclusion}章でまとめを述べる。
+
+\subsection{基本サービスからの構成の変更}
+\label{sec:changes}
+
+演習の手順書は、AWS Learner Lab 上に用意した Cloud9（実体は EC2 インスタンス）へ
+docker で一式を立てる構成を想定している。
+一方で手順書には、インターネットに公開さえすれば AWS 以外のクラウドサービスや
+自前のサーバを用いてもよいと明記されている。本課題ではこれに従い、
+表\ref{tab:changes} のとおり構成を全面的に置き換えた。
+
+\begin{table}[H]
+  \centering
+  \caption{基本サービスからの構成の変更}
+  \label{tab:changes}
+  \small
+  \begin{tabular}{llll}
+    \toprule
+    層      & 基本サービス               & 本課題                           & 主な理由               \\
+    \midrule
+    フロント配信 & Nginx（EC2 上）         & Firebase Hosting              & 死活監視と TLS 証明書が不要   \\
+    フロント実装 & Vue.js + 素の HTML/JS  & Vue 3 SFC + Vite + TypeScript & 型検査とコンポーネント分割      \\
+    バックエンド & Flask（EC2 上の docker） & Flask（Cloud Run）              & 無通信時に課金されない        \\
+    データベース & MySQL（EC2 上の docker） & Cloudflare D1（SQLite）         & サーバの管理が不要          \\
+    公開 URL & EC2 のグローバル IP:4500   & 固定のドメイン                       & 停止・再起動で URL が変わらない \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+このようにサービスを構成することで、運用費をほぼ無料に抑えつつ、
+作成した Wanitter アプリケーションを常にインターネット上に公開することができた。
+
+
+%% ===================================================================
+\section{構築した環境}
+\label{sec:env}
+%% ===================================================================
+
+本章は、手順書を読んでいない第三者が同じ環境を再現できることを目標として、
+使用したサービス・ツール・設定値を具体的に記載する。
+
+\subsection{システムの全体構成}
+
+構築したシステムの全体構成を図\ref{fig:architecture} に示す。
+
+\begin{figure}[H]
+  \centering
+  \pumlfig{system_architecture}
+  \caption{Wanitter のシステム構成}
+  \label{fig:architecture}
+\end{figure}
+
+利用者のブラウザは、まず Firebase Hosting から Vue 3 で実装した
+SPA（Single Page Application）を受け取る。
+その SPA が \texttt{/api/**} を呼ぶと、Firebase Hosting の rewrite 設定によって
+リクエストが Cloud Run 上の Flask へ転送される。
+Flask は Cloudflare D1 に対して SQL を実行し、結果を JSON で返す。
+
+この構成の要点は、\textbf{フロントエンドとバックエンドが同一オリジンに見える}ことである。
+ブラウザから見ると静的ファイルも API も同じドメインから返るため、
+基本サービスで必要だったオリジン間リソース共有（CORS）の考慮がそもそも発生しない。
+また \texttt{/api/**} 以外のすべてのパスを \texttt{index.html} に返す設定にしてあるため、
+SPA 側のルーティング（\texttt{/login} など）を直接開いても正しく表示される。
+
+ログインだけはこの経路を通らず、ブラウザが Firebase Authentication と直接やり取りする。
+バックエンドはその結果として発行された ID トークンを受け取って検証するだけであり、
+パスワードを一切扱わない。詳細は第\ref{sec:ext-auth}章で述べる。
+
+\subsection{開発環境}
+
+開発に用いた計算機とソフトウェアを表\ref{tab:devenv} に示す。
+
+\begin{table}[H]
+  \centering
+  \caption{開発環境}
+  \label{tab:devenv}
+  \small
+  \begin{tabular}{ll}
+    \toprule
+    項目      & 内容                                                                           \\
+    \midrule
+    計算機     & AMD Ryzen 5 3600 / 48 GB RAM                                                 \\
+    OS      & Windows 11 Education rev.26200                                               \\
+    コンテナ    & Docker Desktop 29.6.2（WSL2 バックエンド）                                           \\
+    エディタ    & Visual Studio Code + Dev Containers 拡張機能                                     \\
+    バックエンド  & Python 3.14.6 / Flask / uWSGI                                                \\
+    フロントエンド & Node.js 24 / pnpm / Vite 8 / Vue 3.5 / TypeScript                            \\
+    インフラ    & Terraform 1.15.8 / gcloud CLI 574.0.0 / wrangler 4.116.0 / nektos/act 0.2.89 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+ローカルでの開発はリポジトリ直下の \texttt{docker-compose.yml} で行う。
+フロントエンドのコンテナはホストの 4500 番ポートを Vite 開発サーバの 5173 番へ、
+バックエンドのコンテナは 3031 番をそのまま公開する。
+基本サービスと同じく \url{http://localhost:4500} で画面が開くようにしてある。
+
+VS Code の Dev Containers の構成設定は \texttt{.devcontainer/} に置いてあり、
+フロントエンドとバックエンドで別々のコンテナ定義を持つ。
+これにより Python と Node.js の版を各自の計算機に入れなくても、
+リポジトリを開くだけで同じ開発環境が得られる。
+
+\subsection{実行環境（公開先）}
+
+公開先の構成を表\ref{tab:runtime} に示す。
+値はすべて \texttt{infra/} 以下の Terraform 定義に記述されているものである。
+
+\begin{table}[H]
+  \centering
+  \caption{実行環境}
+  \label{tab:runtime}
+  \small
+  \begin{tabular}{lll}
+    \toprule
+    層      & サービス                                     & 主な設定                               \\
+    \midrule
+    フロント   & Firebase Hosting                         & サイト ID: \texttt{wanitter-749a3}    \\
+    バックエンド & Cloud Run \texttt{flask-backend-service} & リージョン \texttt{asia-northeast2}（大阪） \\
+           &                                          & CPU 1 vCPU / メモリ 512\,MiB          \\
+           &                                          & 最大インスタンス数 2 / 同時実行数 8              \\
+           &                                          & リクエストタイムアウト 30 秒                   \\
+    データベース & Cloudflare D1 \texttt{wanitter-database} & SQLite 互換、HTTP API 経由で操作           \\
+    認証     & Firebase Authentication                  & メール+パスワード、Google アカウント             \\
+    イメージ置場 & Artifact Registry                        & 最新 3 版のみ保持、数日で削除                   \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Cloud Run は「リクエストを処理している間だけ CPU を割り当てる」設定にしてあり、
+アクセスが無い時間帯はインスタンス数が 0 まで縮む。
+最大インスタンス数を 2、同時実行数を 8 に絞っているのは、
+想定される利用者数に対して十分であり、かつ意図しない課金を防ぐためである。
+
+無料枠に収めるための工夫として、コンテナイメージをマルチステージビルドにして
+実行イメージを削った（Artifact Registry の無料枠が 0.5\,GB しかないため。
+uWSGI のコンパイルに要するビルドツールをビルド段階に閉じ込め、
+実行イメージには共有ライブラリだけを入れている）。
+また Terraform の state を置く GCS バケットは、Always Free 枠の対象である
+\texttt{us-central1} に作成し、state の運用が無課金に収まるようにした。
+
+\subsection{リポジトリの構成}
+
+提出したリポジトリの構成を表\ref{tab:repo} に示す。
+氏名と学籍番号を記載した \texttt{README.md} はリポジトリ直下に置いてある。
+
+\begin{table}[H]
+  \centering
+  \caption{リポジトリの構成}
+  \label{tab:repo}
+  \small
+  \begin{tabular}{ll}
+    \toprule
+    ディレクトリ                      & 内容                                          \\
+    \midrule
+    \texttt{frontend/}          & Vue 3 の SPA。Vite でビルドし Firebase Hosting へ配信 \\
+    \texttt{backend/}           & Flask アプリケーションと Dockerfile                  \\
+    \texttt{database/}          & D1 のマイグレーション SQL と wrangler の設定             \\
+    \texttt{infra/}             & Terraform によるインフラ定義                         \\
+    \texttt{scripts/}           & CI/CD をローカル実行するためのスクリプト                     \\
+    \texttt{.github/workflows/} & CI/CD のワークフロー定義                             \\
+    \texttt{.devcontainer/}     & VS Code Dev Container の定義                   \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{環境を再現する手順}
+
+同じ環境を新しく作る場合の手順は次のとおりである。
+各コマンドの詳細は \texttt{infra/README.md} と \texttt{database/README.md} に記載してある。
+
+\begin{enumerate}
+  \item \texttt{./scripts/bootstrap-tfstate.sh} を実行し、Terraform の state を置く
+        GCS バケットを作成する。state を保存する場所は Terraform 自身では作れないため、
+        ここだけスクリプトで用意する。
+  \item \texttt{infra/terraform.tfvars.example} を \texttt{terraform.tfvars} に複写して
+        値を埋め、\texttt{terraform init \&\& terraform apply} を実行する。
+        Cloud Run・Hosting・D1・Identity Platform が一度に作られる。
+  \item Firebase コンソールで Google ログインを有効化する。
+        この操作だけは Terraform で完結できない（第\ref{sec:ext-infra}章で述べる）。
+  \item \texttt{database/} で \texttt{wrangler d1 migrations apply -\/-remote} を実行し、
+        テーブルを作成する。
+  \item \texttt{gcloud secrets versions add} で Cloudflare の資格情報を登録する。
+  \item \texttt{frontend/.env}、\texttt{backend/flaskapp/.env}、\texttt{scripts/.secrets} を
+        それぞれの \texttt{.sample} / \texttt{.example} から作成する（付録\ref{sec:appendix-env}）。
+  \item \texttt{./scripts/run-local-cd.sh} を実行してデプロイする。
+\end{enumerate}
+
+
+%% ===================================================================
+\section{動作確認（基礎課題）}
+\label{sec:verify}
+%% ===================================================================
+
+構成した Wanitter アプリケーションがインターネット上で動作していることを確認する。
+
+\subsection{ローカル環境での確認}
+
+公開の前段として、リポジトリ直下で \texttt{docker compose up} を実行し、
+\url{http://localhost:4500} で画面が表示されることを確認した（図\ref{fig:local}）。
+
+\begin{figure}[H]
+  \centering
+  \shot[0.7\textwidth]{local.png}
+  \caption{ローカル環境（\texttt{http://localhost:4500}）での表示}
+  \label{fig:local}
+\end{figure}
+
+\subsection{公開 URL への接続}
+\label{sec:verify-public}
+
+公開 URL に対し、表\ref{tab:access} に示す 3 つの経路から接続した。
+
+\begin{table}[H]
+  \centering
+  \caption{接続を確認した経路}
+  \label{tab:access}
+  \small
+  \begin{tabular}{lllll}
+    \toprule
+    経路    & 回線     & 端末                & ブラウザ   & 接続元のグローバル IP    \\
+    \midrule
+    自宅    & NURO 光 & Windows (Desktop) & Chrome & 219.104.168.155 \\
+    大学    & 学内 LAN & Windows (Laptop)  & Chrome & 133.1.254.46    \\
+    携帯電話網 & 楽天モバイル & Android (スマホ)     & Chrome & 133.106.193.19  \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+なお、ここでは後で説明する Wanitter の機能拡張済みのアプリケーションに対して接続している。
+
+\begin{figure}[H]
+  \centering
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \shot[\textwidth]{public_home.png}
+    \caption{公開 URL への接続（自宅回線）。アドレスバーが
+      \texttt{localhost} ではなく公開ドメインであり、
+      HTTPS で接続されてタイムラインにツイートが並んでいる}
+    \label{fig:public}
+  \end{minipage}
+  \hfill
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \shot[\textwidth]{devtools_network.png}
+    \caption{開発者ツールの Network タブ。
+      \texttt{/api/tweet} が 200 を返し、その JSON の内容が
+      画面上のツイートと一致している。静的な HTML ではなく
+      バックエンドから取得したデータを描画していることが確認できる}
+    \label{fig:devtools}
+  \end{minipage}
+\end{figure}
+
+続いて、携帯電話網に接続したスマートフォンから投稿を行い、
+それが自宅回線の計算機で再読み込み後に表示されることを確認した（図\ref{fig:mobile}、図\ref{fig:reload}）。
+異なる回線・異なる端末・異なるセッションをまたいで同じ内容が見えることから、
+投稿がブラウザの内部ではなくデータベースに保存されていることが分かる。
+
+\begin{figure}[H]
+  \centering
+  \begin{minipage}[b]{0.42\textwidth}
+    \centering
+    \shot[\textwidth]{mobile_post.png}
+    \caption{携帯電話網からの投稿。Wi-Fi を切り、携帯電話網から接続している}
+    \label{fig:mobile}
+  \end{minipage}
+  \hfill
+  \begin{minipage}[b]{0.52\textwidth}
+    \centering
+    \shot[\textwidth]{reload_after_post.png}
+    \caption{大学の回線での読み込み。
+      左図で投稿した内容が表示されている}
+    \label{fig:reload}
+  \end{minipage}
+\end{figure}
+
+\subsection{REST API 単体での確認}
+\label{sec:verify-api}
+
+ブラウザでの確認は、フロントエンドとバックエンドのどちらが動いているのかを
+区別しない。そこで \texttt{curl} でバックエンドを直接呼び、
+各 API が期待どおりの応答を返すことを確認した。
+
+なお、この検証も後述する Wanitter の機能拡張済みのアプリケーションに対して行っている。
+
+\begin{lstlisting}[caption={\texttt{curl} による API の確認}]
+$ curl https://flask-backend-service-587139569465.asia-northeast2.run.app/api
+API is working!!!
+
+$ curl https://flask-backend-service-587139569465.asia-northeast2.run.app/api/tweet?limit=1
+[{"author_name":"\u3044\u305f\u3053\u3059","author_photo_url":"https://lh3.googleusercontent.com/a/...",
+  "id":17,"like_count":0,"liked_by_me":false,"text":"\u75b2\u52b4\u30b3\u30f3\u30d1\u30a4\u30e9",
+  "ts":"2026-07-31T02:51:01.166Z",  "updated_at":null,"user_id":"28VgDgAzxHhouwFlwJBm3rApf9n1"}]
+# ↑author_name はいたこす
+
+# 認証していない状態での投稿は拒否される
+$ curl -i -X POST https://flask-backend-service-587139569465.asia-northeast2.run.app/api/tweet \
+    -H 'Content-Type: application/json' -d '{"message":"test"}'
+HTTP/1.1 401 Unauthorized
+content-type: application/json
+x-cloud-trace-context: 3e75e7f34a4154d3be1319c97cfceff2
+date: Fri, 31 Jul 2026 03:01:38 GMT
+server: Google Frontend
+Content-Length: 61
+Alt-Svc: h3=":443"; ma=2592000,h3-29=":443"; ma=2592000
+
+{"error":"\u8a8d\u8a3c\u304c\u5fc5\u8981\u3067\u3059\u3002"}
+# ↑認証が必要です。
+\end{lstlisting}
+
+特に最後の例では未認証ユーザーが弾かれており、認証が機能していることが確認できる。
+
+\subsection{デプロイのたびの自動確認}
+
+上記の確認は手作業であるため、デプロイのたびに繰り返すことは現実的ではない。
+そこで、公開 URL に対して疎通を確認する処理を CD の最終ジョブ（\texttt{verify}）として
+組み込んである。デプロイのたびに公開 URL へ実際にリクエストが飛び、
+200 が返ることが機械的に確認される。詳細は第\ref{sec:ext-infra}章で述べる。
+
+
+%% ===================================================================
+\section{拡張の全体像}
+\label{sec:overview}
+%% ===================================================================
+
+\subsection{拡張した機能の一覧}
+
+基本サービスに対して行った拡張を表\ref{tab:extensions} に示す。
+「層」の欄は、その拡張がフロントエンド（F）・バックエンド（B）・データベース（D）・
+インフラ（I）のどこに変更を要したかを表す。
+
+\begin{table}[H]
+  \centering
+  \caption{拡張した機能の一覧}
+  \label{tab:extensions}
+  \small
+  \begin{tabular}{lllc}
+    \toprule
+    拡張                   & 層          & 節                    \\
+    \midrule
+    フロントエンドの再構成とデザインの高度化 & F          & \ref{sec:ext-design} \\
+    無限スクロール              & F, B       & \ref{sec:ext-scroll} \\
+    ユーザ登録と認証             & F, B, D, I & \ref{sec:ext-auth}   \\
+    ツイートの編集と削除           & F, B, D    & \ref{sec:ext-edit}   \\
+    いいね機能                & F, B, D    & \ref{sec:ext-like}   \\
+    インフラのコード化と CI/CD     & I          & \ref{sec:ext-infra}  \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{開発の経過}
+
+開発は主に以下の順番で行った。
+
+\begin{enumerate}
+  \item Dev Container の整備、Vue 3 テンプレートによるフロントエンドの再構成
+  \item フロントエンド・バックエンドの CI ワークフローの作成
+  \item MySQL から Cloudflare D1 への移行、Cloud Run と Firebase Hosting への公開
+  \item Terraform によるインフラのコード化、 CD ワークフローの整備
+  \item 無限スクロール、ユーザ登録と認証、ツイートの編集と削除、いいね機能
+\end{enumerate}
+
+機能を先に作ると、動作確認のたびに手作業でのデプロイが必要になるため、
+基盤となる開発環境やCI、デプロイ、インフラ定義を先に整えてから機能を実装する順序をとった。
+
+
+%% ===================================================================
+\section{拡張1: フロントエンドの再構成とデザインの高度化}
+\label{sec:ext-design}
+%% ===================================================================
+
+\subsection{設計}
+
+基本サービスのフロントエンドは、\texttt{index.html} と \texttt{wanitter.js} の
+2 ファイルからなり、Vue.js を CDN から読み込んで使う構成であった。
+これを Vue 3 の単一ファイルコンポーネント（SFC）と TypeScript、Vite による構成へ作り直した。
+
+作り直した理由は次の 2 点である。
+
+\begin{itemize}
+  \item \textbf{型検査を効かせるため。}
+        以降の拡張ではツイートの構造にフィールドが増えていく。
+        バックエンドが返す JSON の型を TypeScript の \texttt{interface} として定義しておけば、
+        フィールドを増やしたときに参照側の直し漏れが検査で見つかる。
+  \item \textbf{責務を分割するため。}
+        1 つの JavaScript ファイルに全ての処理を書く構成では、
+        ツイート 1 件の描画・投稿フォーム・タイムライン全体の状態が混ざる。
+\end{itemize}
+
+分割した結果を表\ref{tab:components} に示す。
+
+\begin{table}[H]
+  \centering
+  \caption{フロントエンドの主な構成要素}
+  \label{tab:components}
+  \small
+  \begin{tabular}{ll}
+    \toprule
+    ファイル                                  & 責務                          \\
+    \midrule
+    \texttt{views/HomeView.vue}           & タイムライン全体の状態（一覧、ページング、ポーリング） \\
+    \texttt{views/LoginView.vue}          & ログインと新規登録のフォーム              \\
+    \texttt{components/TweetCard.vue}     & ツイート 1 件の描画と、その編集・削除・いいね    \\
+    \texttt{components/TweetComposer.vue} & 投稿フォームと文字数の表示               \\
+    \texttt{stores/auth.ts}               & ログイン状態（Pinia のストア）          \\
+    \texttt{api/client.ts}                & バックエンドへの通信と ID トークンの付与      \\
+    \texttt{types/tweet.ts}               & バックエンドが返す JSON の型定義         \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{実装}
+
+見た目には Nuxt UI（Tailwind CSS ベースのコンポーネント集）を用いた。
+アバター・ドロップダウンメニュー・モーダル・トースト通知といった部品が揃っており、
+以降の拡張で必要になる UI をその都度自作せずに済む。
+
+投稿時刻は「3 分前」のような相対表記にした。
+基準となる現在時刻を各カードが個別に持つとカードの数だけタイマーが動くため、
+親（\texttt{HomeView.vue}）が 1 つだけ現在時刻を保持し、
+子のカードには値として渡す形にしている。
+
+\subsection{動作確認}
+
+図\ref{fig:design-after} に画面を示す。
+また、Playwright による E2E テストで、
+トップページに「ホーム」の見出しが表示されること、
+ツイートが 0 件のときに空状態が表示されることを自動で確認している。
+
+\begin{figure}[H]
+  \centering
+  \shot{design_after.png}
+  \caption{再構成後の画面。左側にサイドバー、中央にタイムラインを配置している}
+  \label{fig:design-after}
+\end{figure}
+
+
+%% ===================================================================
+\section{拡張2: 無限スクロール}
+\label{sec:ext-scroll}
+%% ===================================================================
+
+\subsection{設計}
+
+基本サービスはツイートを上限を 10 件として取得していた。
+これをスクロールに応じて追加で取得する「無限スクロール」へ変更した。
+
+本課題では「この id より前を $m$ 件」と指定するカーソル方式を採用した。
+Wanitter のタイムラインは新しい順に並ぶため、読み込んでいる最中に新しいツイートが投稿されると、
+オフセット方式では全体が 1 つずつ後ろにずれる。
+その結果、次の読み込みで同じツイートを二重に取得したり、逆に取りこぼしたりする。
+カーソル方式では「id が 16 より小さいもの」という条件が新着の影響を受けないため、
+この問題が起きない。
+
+\subsection{実装}
+
+バックエンドの \texttt{GET /api/tweet} に、
+新着方向のカーソル \texttt{from\_id}、過去方向のカーソル \texttt{before\_id}、
+取得件数 \texttt{limit} の 3 つのクエリパラメータを追加した。
+\texttt{limit} は未指定なら 10 件、指定されても 50 件を上限とする。
+
+フロントエンドでは、タイムラインの末尾に高さ 1px の「番兵」要素を置き、
+これが画面に入ったことを \texttt{IntersectionObserver} で検出して次の読み込みを始める。
+検出の余裕を 200px 取っており、利用者が末尾に到達する前に読み込みが始まる。
+
+一連の流れを図\ref{fig:scroll} に示す。
+
+\begin{figure}[H]
+  \centering
+  \pumlfig[0.9\textwidth]{infinite_scroll}
+  \caption{無限スクロールにおけるカーソルページング}
+  \label{fig:scroll}
+\end{figure}
+
+\subsection{動作確認}
+
+Playwright による E2E テストで、
+末尾までスクロールするたびにツイートが継ぎ足され、
+最終的に全 25 件が表示されて「これ以上のツイートはありません。」が出ることを確認している。
+
+公開環境では、開発者ツールの Network タブで
+\texttt{before\_id} が減少しながらリクエストが繰り返されることを確認した（図\ref{fig:scroll-network}）。
+
+\begin{figure}[H]
+  \centering
+  \shot{scroll_network.png}
+  \caption{スクロールに伴うリクエスト。\texttt{before\_id} が減少しており、
+    同じ範囲を二重に取得していないことが分かる}
+  \label{fig:scroll-network}
+\end{figure}
+
+
+%% ===================================================================
+\section{拡張3: ユーザ登録と認証}
+\label{sec:ext-auth}
+%% ===================================================================
+
+\subsection{設計}
+
+基本サービスには利用者の概念が無く、誰の投稿かを区別しない。
+ここにユーザ登録と認証を導入した。
+
+設計の方針はパスワードを保存する処理を自前で実装しないことである。
+パスワードを自前で保存するには、適切なハッシュ関数の選択、
+ソルトの付与、総当たり攻撃への対策、パスワード再設定の経路といった
+一式を正しく実装する必要があり、いずれか一つでも誤ると重大な脆弱性になる。
+そこで認証そのものを Firebase Authentication に委ね、
+データベースには利用者の識別子と表示名だけを保存することにした。
+
+認証付きの投稿までの流れを図\ref{fig:auth} に示す。
+
+\begin{figure}[H]
+  \centering
+  \pumlfig[0.9\textwidth]{auth_flow}
+  \caption{認証付きの投稿までの流れ}
+  \label{fig:auth}
+\end{figure}
+
+ブラウザは Firebase Authentication から ID トークン（JWT）を受け取り、
+以降のリクエストの \texttt{Authorization} ヘッダに載せる。
+バックエンドは Google の公開鍵でそのトークンの署名を検証し、
+検証に通った場合にのみ利用者の識別子（UID）を取り出す。
+パスワードはブラウザと Firebase の間だけを流れ、バックエンドにもデータベースにも届かない。
+
+\subsection{実装}
+
+\paragraph{データベース}
+\texttt{users} テーブルを追加し、\texttt{messages} に投稿者を表す
+\texttt{user\_id} 列を追加した。
+ここで重要なのは、マイグレーションを導入して既存のツイートを消さずに移行する点である。
+既定値が NULL の列であれば \texttt{ALTER TABLE ... ADD COLUMN} で追加でき、
+既存の行はそのまま残る。
+その結果、ユーザ機能の導入前に投稿されたツイートは \texttt{user\_id} が NULL のまま残り、
+タイムラインでは「名無しのワニ」として表示される。
+
+\paragraph{バックエンド}
+リスト\ref{lst:auth} のデコレータを用意し、
+認証が要る API にはこれを付けるだけで済むようにした。
+検証に失敗した理由（署名不正・期限切れ・発行先の不一致など）は応答に含めない。
+理由を返すと攻撃者に手掛かりを与えるため、一律に 401 として扱う。
+
+\begin{lstlisting}[language=Python, caption={認証を要求するデコレータ（\texttt{backend/flaskapp/auth.py}、抜粋）}, label={lst:auth}]
+def requireAuth(view):
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        header = request.headers.get("Authorization", "")
+        if not header.startswith(BEARER_PREFIX):
+            return jsonify({"error": "認証が必要です。"}), 401
+
+        token = header[len(BEARER_PREFIX):].strip()
+        try:
+            g.user = auth.verify_id_token(token)
+        except Exception:
+            return jsonify({"error": "認証情報が正しくありません。"}), 401
+
+        return view(*args, **kwargs)
+    return wrapper
+\end{lstlisting}
+
+\paragraph{フロントエンド}
+通信を担う \texttt{api/client.ts} に、
+ログイン中であれば ID トークンをヘッダに載せる処理を 1 箇所だけ置いた。
+トークンの有効期限が切れていれば Firebase の SDK が自動で更新するため、
+更新の管理をこちらで行う必要は無い。
+
+\subsection{動作確認}
+
+\begin{figure}[H]
+  \centering
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \shot[\textwidth]{login.png}
+    \caption{ログインと新規登録の画面}
+    \label{fig:login}
+  \end{minipage}
+  \hfill
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \shot[\textwidth]{tweet_with_author.png}
+    \caption{投稿者の表示名とアバターが付いたツイート}
+    \label{fig:author}
+  \end{minipage}
+\end{figure}
+
+E2E テストでは、ログイン画面において
+新規登録タブを選んだときだけ表示名の入力欄が現れること、
+未ログインでは投稿フォームが表示されずログインへの導線が出ることを確認している。
+
+認証が実際に効いていることは、第\ref{sec:verify-api}節に示した
+\texttt{curl} による 401 の応答で確認した。
+
+
+%% ===================================================================
+\section{拡張4: ツイートの編集と削除}
+\label{sec:ext-edit}
+%% ===================================================================
+
+\subsection{設計}
+
+演習テキストの「ツイ消し機能」に、編集を加えたものである。
+自分の投稿に限り、本文の書き換えと削除ができる。
+
+なお、ここでは削除を物理削除ではなく論理削除にした。
+行を \texttt{DELETE} せず、削除日時を記録する列に値を入れ、
+一覧の取得時にその列が NULL の行だけを対象とする。
+
+論理削除を選んだ理由は 2 つある。
+
+\begin{itemize}
+  \item \textbf{参照先が消えないため。}
+        いいね機能や返信機能のように \texttt{messages} を参照するテーブルを後から追加すると、
+        物理削除では参照先の行が消えて整合性が壊れる。
+        実際、次章のいいね機能は \texttt{messages(id)} を参照しており、
+        論理削除にしておいたことがそのまま効いている。
+  \item \textbf{いつ何が消えたのかを追えるため。}
+        誤って削除した場合や、不適切な投稿の扱いを検討する場合のために、
+        記録を残しておいたほうがいい。
+\end{itemize}
+
+削除済みの行が蓄積すると一覧の取得が遅くなるが、これは
+\texttt{deleted\_at IS NULL} を条件に含む\textbf{部分インデックス}で対処した（リスト\ref{lst:index}）。
+走査の対象そのものから削除済みの行が外れるため、削除済みが増えても取得の速度に影響しない。
+
+\begin{lstlisting}[language=SQL, caption={編集・削除のためのスキーマ変更（\texttt{database/migrations/0004\_add\_tweet\_edit\_delete.sql}、抜粋）}, label={lst:index}]
+ALTER TABLE messages ADD COLUMN updated_at TEXT;
+ALTER TABLE messages ADD COLUMN deleted_at TEXT;
+
+-- タイムラインは「削除されていないツイートを id の降順に N 件」で引く。
+CREATE INDEX idx_messages_visible ON messages(id DESC) WHERE deleted_at IS NULL;
+\end{lstlisting}
+
+\subsection{実装}
+
+バックエンドに \texttt{PATCH /api/tweet/<id>} と \texttt{DELETE /api/tweet/<id>} を追加した。
+いずれも、対象が存在しなければ 404、
+自分の投稿でなければ 403 を返す（図\ref{fig:edit}）。
+
+\begin{figure}[H]
+  \centering
+  \pumlfig[0.88\textwidth]{edit_delete}
+  \caption{ツイートの編集における所有者の確認}
+  \label{fig:edit}
+\end{figure}
+
+所有者の確認を、API 側の判定と \texttt{UPDATE} 文の \texttt{WHERE} 句部分で二重に設定している。
+これは冗長に見えるが、それぞれ別の役割がある。
+API 側の判定は 404 と 403 を区別して返すために必要であり、
+\texttt{WHERE} 句は、確認してから更新するまでの間に別の経路で削除された場合に、
+更新実行しないようにするためである。
+
+フロントエンドでは、編集と削除の通信をツイートのカード自身に持たせ、
+結果だけを親のタイムラインへ通知する形にした。
+編集中かどうかという状態がカード内にある以上、
+その完了と失敗もカード内で扱うほうが素直だからである。
+他人のツイートには操作メニューそのものを描画していない。
+
+なお、削除によってタイムラインの末尾が消えても、
+無限スクロールのカーソルは残っているツイートから計算し直されるため、
+次の読み込み位置がずれることはない。
+
+\subsection{動作確認}
+
+E2E テストで、編集済みのツイートに「編集済み」の表示が付くこと、
+未ログインの状態では操作メニューが 1 つも描画されないことを確認している。
+
+\begin{figure}[H]
+  \centering
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \shot[\textwidth]{edit_modal.png}
+    \caption{編集用のモーダル}
+    \label{fig:edit-modal}
+  \end{minipage}
+  \hfill
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \shot[\textwidth]{edited_mark.png}
+    \caption{編集済みの表示}
+    \label{fig:edited}
+  \end{minipage}
+\end{figure}
+
+さらに、他人のツイートに対する編集が拒否されることを \texttt{curl} で確認した。
+画面上に操作メニューが出ないことは確認として不十分であり、
+API を直接叩かれても拒否されることを確かめる必要がある。
+
+\begin{lstlisting}[caption={他人のツイートに対する編集の拒否}, label={lst:forbidden}]
+$ curl -i -X PATCH https://wanitter.itakosu55.com/api/tweet/10 \
+    -H "Authorization: Bearer eyJhb..." \
+    -H 'Content-Type: application/json' -d '{"message":"modify"}'
+HTTP/1.1 403 Forbidden
+{"error":"\u81ea\u5206\u306e\u30c4\u30a4\u30fc\u30c8\u3057\u304b\u7de8\u96c6\u30fb\u524a\u9664\u3067\u304d\u307e\u305b\u3093\u3002"}
+# ↑"自分のツイートしか編集・削除できません。"
+\end{lstlisting}
+
+
+%% ===================================================================
+\section{拡張5: いいね機能}
+\label{sec:ext-like}
+%% ===================================================================
+
+\subsection{設計}
+
+「誰がどのツイートにいいねしたか」を 1 行 1 件で保持する
+\texttt{likes} テーブルを追加した（リスト\ref{lst:likes}）。
+
+\begin{lstlisting}[language=SQL, caption={いいねのスキーマ（\texttt{database/migrations/0005\_add\_likes.sql}、抜粋）}, label={lst:likes}]
+CREATE TABLE likes(
+    message_id INTEGER NOT NULL REFERENCES messages(id),
+    user_id TEXT NOT NULL REFERENCES users(uid),
+    created_at TEXT DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+    PRIMARY KEY (message_id, user_id)
+);
+\end{lstlisting}
+
+\subsection{実装}
+
+\paragraph{バックエンド}
+いいねを付ける \texttt{POST /api/tweet/<id>/like} と、外す
+\texttt{DELETE /api/tweet/<id>/like} を追加した。
+いいねは他人のツイートに対してこそ行う操作であるため、編集・削除と違って投稿者は確認せず、
+対象が存在するかどうかだけを見る（存在しないか削除済みなら 404）。
+また、押した回数ではなく押しているか否かだけが意味を持つ操作であるため、
+\texttt{ON CONFLICT DO NOTHING} と条件付きの \texttt{DELETE} により両方を\textbf{冪等}にし、
+連打や通信の再送で数が狂わないようにした。
+応答は \texttt{PATCH} と同じく更新後のツイート全体を返し、
+いいね数の正しい値をサーバ側に置いている。
+
+\paragraph{フロントエンド}
+押してから反応するまでの間が空くと操作感を損なうため、押した時点で見た目を先に変え、
+応答が返ったらサーバの値で確定する楽観的更新を行った。
+なお未ログインでは API を呼ばず、その場でログインへ誘導するようにしている。
+
+\begin{figure}[H]
+  \centering
+  \pumlfig[0.9\textwidth]{like_optimistic}
+  \caption{いいねにおける楽観的更新と巻き戻し}
+  \label{fig:like}
+\end{figure}
+
+なお、実装中に再読み込みのたびに \texttt{liked\_by\_me} が false に戻る不具合が生じた。
+ログイン状態の復元が終わる前に最初の取得が飛び、そのリクエストだけ匿名として
+扱われていたためで、\texttt{api/client.ts} で復元を待ってからトークンを載せるようにして解決した。
+
+\subsection{動作確認}
+
+\begin{figure}[H]
+  \centering
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \shot[\textwidth]{like_button.png}
+    \caption{いいねの表示。押したツイートはハートが塗られ、
+      いいね数が 0 件のツイートには数を出さない}
+    \label{fig:like-button}
+  \end{minipage}
+  \hfill
+  \begin{minipage}[b]{0.48\textwidth}
+    \centering
+    \shot[\textwidth]{like_login_prompt.png}
+    \caption{未ログインでハートを押したときの通知。
+      API は呼ばれず、ログインへ誘導される}
+    \label{fig:like-prompt}
+  \end{minipage}
+\end{figure}
+
+公開環境に対しては \texttt{curl} で、いいね数が認証の有無にかかわらず返ること、
+未認証のいいねが拒否されることを確認した。
+
+\begin{lstlisting}[caption={\texttt{curl} によるいいね API の確認}, label={lst:like-curl}]
+# 認証していなくても like_count は返る。liked_by_me は「見ている人」がいないので false
+$ curl 'https://wanitter.itakosu55.com/api/tweet?before_id=15&limit=1'
+[{"author_name":null,"author_photo_url":null,"id":13,"like_count":1,"liked_by_me":false,
+  "text":"Rust \u795e","ts":"2026-07-30T17:09:10.832Z","updated_at":null,"user_id":null}]
+# ↑text は「Rust 神」。user_id が NULL なので名無しのワニの投稿
+
+# 認証していない状態でのいいねは拒否される
+$ curl -i -X POST https://wanitter.itakosu55.com/api/tweet/13/like
+HTTP/1.1 401 Unauthorized
+content-type: application/json
+date: Fri, 31 Jul 2026 13:03:33 GMT
+
+{"error":"\u8a8d\u8a3c\u304c\u5fc5\u8981\u3067\u3059\u3002"}
+# ↑認証が必要です。
+\end{lstlisting}
+
+\texttt{like\_count} が 1 でありながら \texttt{liked\_by\_me} が \texttt{false} なのは、
+トークンを付けずに取得しているためである。いいね数は誰が見ても同じ値であり、
+押しているかどうかだけが見ている人によって変わる。
+
+
+%% ===================================================================
+\section{拡張6: インフラのコード化と CI/CD}
+\label{sec:ext-infra}
+%% ===================================================================
+
+\subsection{設計}
+
+第\ref{sec:env}章に述べた実行環境は、Cloud Run・Firebase Hosting・Cloudflare D1・
+Identity Platform・Secret Manager と多くのサービスにまたがる。
+これらを画面上の操作で作ると、どこにどの設定を入れたのかが記録に残らず、
+同じ環境をもう一度作ることができない。
+
+これは基礎課題が求めている\textbf{再現性}と同じ問題である。
+そこで、環境そのものを Terraform のコードとして記述し、
+デプロイの手順を GitHub Actions のワークフローとして記述した。
+
+\subsection{Terraform によるインフラのコード化}
+
+モジュール構成を図\ref{fig:terraform} に示す。
+
+\begin{figure}[H]
+  \centering
+  \pumlfig[0.92\textwidth]{terraform_modules}
+  \caption{Terraform のモジュール構成と管理範囲}
+  \label{fig:terraform}
+\end{figure}
+
+設計上の判断として、次の 3 点を挙げる。
+
+\begin{description}
+  \item[state に平文の秘密を入れない] Terraform の state はリソースの現在値を
+        そのまま保持するため、秘密の値を管理させるとそれが平文で残る。
+        そこで Secret Manager については「箱」とアクセス権限だけを Terraform が持ち、
+        値そのものは \texttt{gcloud} で別途登録する運用にした。
+        Cloudflare の API トークンも、プロバイダの認証に使うだけで state には保存されない。
+  \item[サービス間の値を手で写さない] Cloudflare D1 のデータベース ID は、
+        \texttt{database} モジュールの出力を \texttt{backend} モジュールの環境変数へ
+        直接渡している。D1 を作り直しても、バックエンドの設定を手で書き換える必要が無い。
+  \item[稼働中のイメージを Terraform が把握する] Cloud Run が動かしているコンテナイメージを
+        Terraform の変数として持たせた。これにより「今どのイメージが動いているか」の
+        情報源が一箇所に定まり、古い参照を渡して適用するだけでロールバックできる。
+\end{description}
+
+一方で Terraform が管理していないものある。
+コンテナイメージのビルドと push は CD が、テーブル定義は wrangler が、
+配信内容と rewrite の設定は \texttt{firebase.json} が持つ。
+また Google ログインの有効化は OAuth クライアントの構成が Terraform の
+管轄外であるため、Firebase コンソールでの一度きりの手作業としている。
+
+\subsection{CI/CD}
+
+CI/CD を実現するにあたって、1 点課題がある。
+本演習では GitHub Actions の使用が許可されていない。
+そのため \texttt{pull\_request} / \texttt{push} による起動はコメントアウトし、
+\texttt{nektos/act} によってワークフローを\textbf{ローカルで実行}する運用とした。
+ワークフローの定義そのものは通常の GitHub Actions と同じ形式で書いてあるため、
+起動条件のコメントアウトを外せばそのまま GitHub 上で動作する。
+
+なお、nektos/act は \url{https://nektosact.com} で公開されている OSS である。
+
+CI は表\ref{tab:ci} の 5 つのジョブからなる。
+
+\begin{table}[H]
+  \centering
+  \caption{CI のジョブ}
+  \label{tab:ci}
+  \small
+  \begin{tabular}{ll}
+    \toprule
+    ジョブ                    & 内容                                                         \\
+    \midrule
+    \texttt{frontend}      & 書式・静的解析・型検査・ビルド・E2E テスト                                    \\
+    \texttt{backend}       & 書式・静的解析・型検査                                                \\
+    \texttt{backend-image} & コンテナイメージのビルドと、実行イメージ内での読み込み検証                              \\
+    \texttt{database}      & マイグレーションをローカルの D1 に適用し、未適用が残らないか確認                         \\
+    \texttt{infra}         & \texttt{terraform fmt} / \texttt{validate} / \texttt{plan} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\texttt{backend-image} を \texttt{backend} と分けているのは、
+静的解析が通ってもコンテナが起動しないことがあるためである。
+依存関係の不足や Dockerfile の誤りはデプロイして初めて分かることが多く、
+それらを CI の段階で検知できるようにした。
+
+\texttt{database} はローカルの SQLite に対して適用するため、
+資格情報を一切持たず、本番のデータベースに触れない。
+クリーンな状態から実行するので、初期構築が壊れていればここで失敗する。
+
+CD のジョブ依存関係を図\ref{fig:cd} に示す。
+
+\begin{figure}[H]
+  \centering
+  \pumlfig[0.62\textwidth]{cd_pipeline}
+  \caption{CD ワークフローのジョブ依存関係}
+  \label{fig:cd}
+\end{figure}
+
+スキーマの反映を新しいバックエンドより先に置いているのは、
+逆順にすると、新しいコードがまだ存在しない列やテーブルを参照する時間帯が生じるためである。
+Firebase Hosting の切り替えをバックエンドの後に置いているのは、
+\texttt{firebase.json} の rewrite が Cloud Run のサービスを指しているためである。
+また、実行中のデプロイを新しいデプロイで打ち切らない設定にしている。
+途中で止めると、インフラの定義と実体、あるいはバックエンドとスキーマの整合が
+崩れた状態が残るためである。
+
+権限については、デプロイ用のサービスアカウントに Owner や Editor を与えず、
+必要なロールだけを個別に付与した。
+本来は鍵を持たない認証方式（Workload Identity Federation）を用いたいが、
+CI をローカル実行しており GitHub の OIDC トークンが発行されないため、
+今回は JSON 鍵を用いている。
+
+\subsection{動作確認}
+
+\begin{figure}[H]
+  \centering
+  \shot[\textwidth]{cd_verify.png}
+  \caption{CD の \texttt{verify} ジョブ。デプロイ後に公開 URL への疎通を確認し、検証の完了を報告している}
+  \label{fig:cd-verify}
+\end{figure}
+
+%% ===================================================================
+\section{考察と残課題}
+\label{sec:discussion}
+%% ===================================================================
+
+\paragraph{同じ制約が複数の層に現れる}
+たとえば「1 ツイートは 140 文字まで」という制約は、
+フロントエンドの入力欄とバックエンドの検証の両方に現れる。
+フロントエンドだけに置くと API を直接叩かれたときに守れず、
+バックエンドだけに置くと利用者が入力し終えるまで超過に気付けない。
+両方に置いたうえで、値が食い違わないようにする必要がある。
+
+このとき、文字数の数え方まで揃える必要があった。
+JavaScript の文字列長は絵文字のような文字を 2 と数えるため、
+そのままでは Python の数え方と一致しない。
+フロントエンド側で符号位置の単位で数えるようにして、両者を揃えた。
+表示名の既定値「名無しのワニ」も同様に、両方に同じ値を置いている。
+
+\paragraph{データベースの制約が上位の設計を決める}
+Cloudflare D1（SQLite）の制約は、そのままバックエンドの実装に影響した。
+プレースホルダに文字列しか渡せないという制約から件数の指定方法が決まり、
+\texttt{ALTER TABLE} で列の型や制約を変更できないという制約から、
+スキーマ変更の方針（既定値が NULL の列を足す形に収める）が決まった。
+データベースを「データを置く場所」ではなく、
+上位の設計を左右する制約として捉える必要があると分かった。
+
+一方で、今回はクリーンアーキテクチャのような層の独立性を意識した設計は行わなかった。
+依存性の逆転を意識して、バックエンドのドメイン層がデータベースの制約に依存しないように設計することで、
+データベースを変更する際の影響範囲を小さくできると考えられる。
+
+\subsection{運用上の反省}
+
+初期のマイグレーション（\texttt{0001}、\texttt{0002}）は
+\texttt{DROP TABLE IF EXISTS} から始めており、適用すると既存のデータが消える。
+本番にデータが入る前だったため実害は無かったが、実運用するソフトウェアにおいては避けるべきである。
+
+\texttt{0003} 以降は既存の行を残す形に統一した。
+実際、\texttt{0003} でユーザ機能を導入した際にそれ以前のツイートが残ったことで、
+「投稿者が不明なツイート」をどう扱うかという設計上の判断が必要になり、
+左外部結合と「名無しのワニ」という扱いに至っている。
+
+\subsection{残課題}
+
+\begin{description}
+  \item[ログイン後の E2E テスト] 現在の E2E テストは未ログイン状態の挙動しか
+        対象にしていない。投稿・編集・削除・いいねを自動で確認するには
+        Firebase Authentication のエミュレータを導入する必要がある。
+  \item[未実装の拡張] 返信機能とフォロー機能は実装できていない。
+        返信は \texttt{messages} に親子関係を持たせることで実現できると考えられる。
+  \item[新着の通知方法] 現在は 30 秒ごとに件数を問い合わせるポーリング方式であり、
+        利用者が増えるとリクエスト数がその分だけ増える。
+        WebSocket や Server-Sent Events による通知方式に置き換える余地がある。
+\end{description}
+
+
+%% ===================================================================
+\section{まとめ}
+\label{sec:conclusion}
+%% ===================================================================
+
+基礎課題として、Wanitter 基本サービスを Firebase Hosting・Cloud Run・
+Cloudflare D1 からなる構成でインターネット上に公開し、
+3 つの異なる経路からの接続、API 単体の呼び出し、
+別端末をまたいだ投稿の永続化によって、その動作を確認した。
+
+発展課題として、無限スクロール、ユーザ登録と認証、ツイートの編集と削除、
+いいね機能、およびインフラのコード化と CI/CD を実装した。
+特に最後の拡張は、基礎課題が求めた再現性を人手の手順ではなくコードとして
+担保する試みであり、環境の再現とデプロイの反復を通じて他の拡張の実装を支えた。
+
+本課題を通して、三層の連携が単なる呼び出し関係ではなく、
+同じ制約を複数の層で守る必要や、下位の層の制約が上位の設計を決めるという
+形で現れることを、実装を通して具体的に理解することができた。
+
+
+%% ===================================================================
+\appendix
+\newpage
+%% ===================================================================
+
+\section{REST API 一覧}
+\label{sec:appendix-api}
+
+表\ref{tab:api} に実装した REST API を一覧にまとめた。
+「認証」欄の $\bullet$ は ID トークンを要求すること、
+$\circ$ はトークンがあれば使い、無ければ匿名として応答することを表す。
+
+\begin{table}[H]
+  \centering
+  \caption{REST API 一覧}
+  \label{tab:api}
+  \small
+  \begin{tabular}{llcp{6.2cm}}
+    \toprule
+    メソッド   & パス                            & 認証                      & 内容                                                                \\
+    \midrule
+    GET    & \texttt{/api}                 &                         & 疎通確認                                                              \\
+    GET    & \texttt{/api/tweet}           & $\circ$                 & ツイートの取得。\texttt{from\_id} / \texttt{before\_id} / \texttt{limit}。
+    トークンがあれば \texttt{liked\_by\_me} に反映する                                                                                                \\
+    POST   & \texttt{/api/tweet}           & $\bullet$               & ツイートの投稿（140 文字まで）                                                 \\
+    PATCH  & \texttt{/api/tweet/<id>}      & $\bullet$               & 自分のツイートの編集                                                        \\
+    DELETE & \texttt{/api/tweet/<id>}      & $\bullet$               & 自分のツイートの削除（論理削除）                                                  \\
+    POST   & \texttt{/api/tweet/<id>/like}
+           & $\bullet$                     & いいねを付ける（冪等）。更新後のツイートを返す                                                                     \\
+    DELETE & \texttt{/api/tweet/<id>/like}
+           & $\bullet$                     & いいねを外す（冪等）。更新後のツイートを返す                                                                      \\
+    GET    & \texttt{/api/tweet/count}     &                         & 未取得のツイート件数。\texttt{from\_id}                                      \\
+    POST   & \texttt{/api/user}            & $\bullet$               & ログインしたユーザの登録（冪等）                                                  \\
+    GET    & \texttt{/api/user/me}         & $\bullet$               & 自分のユーザ情報の取得                                                       \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+基本サービスから存在するのは \texttt{GET /api/tweet}、\texttt{POST /api/tweet}、
+\texttt{GET /api/tweet/count} の 3 つで、前 2 者は拡張に伴って
+パラメータと認証の要求が追加されている。
+
+いいねの API を \texttt{/api/like} ではなく \texttt{/api/tweet/<id>/like} に置いたのは、
+いいねが単独で存在せず、必ず特定のツイートに属するためである。
+また、押す・外すという操作を \texttt{POST} と \texttt{DELETE} に割り当てることで、
+「いいねという資源を作る／消す」という同じ見方で扱えるようにしている。
+
+\section{データベーススキーマ}
+\label{sec:appendix-db}
+
+\begin{figure}[H]
+  \centering
+  \pumlfig[0.75\textwidth]{er_diagram}
+  \caption{データベーススキーマ}
+  \label{fig:er}
+\end{figure}
+
+スキーマの変更はすべて \texttt{database/migrations/} に SQL として記録してあり、
+適用の履歴はデータベース内の管理テーブルに残る（表\ref{tab:migrations}）。
+
+\begin{table}[H]
+  \centering
+  \caption{マイグレーションの履歴}
+  \label{tab:migrations}
+  \small
+  \begin{tabular}{ll}
+    \toprule
+    ファイル                                        & 内容                                 \\
+    \midrule
+    \texttt{0001\_create\_messages.sql}         & \texttt{messages} の作成（MySQL からの移植） \\
+    \texttt{0002\_change\_ts\_to\_datetime.sql} & 投稿時刻をミリ秒まで保持するよう変更                 \\
+    \texttt{0003\_add\_users.sql}               & \texttt{users} の追加と投稿者の紐付け         \\
+    \texttt{0004\_add\_tweet\_edit\_delete.sql} & 編集日時・削除日時の追加と部分インデックス              \\
+    \texttt{0005\_add\_likes.sql}               & \texttt{likes} の追加                 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{環境変数}
+\label{sec:appendix-env}
+
+表\ref{tab:env} に必要な環境変数を示す。値そのものは秘密値であるため記載しない。
+
+\begin{table}[H]
+  \centering
+  \caption{環境変数}
+  \label{tab:env}
+  \small
+  \begin{tabular}{lll}
+    \toprule
+    置き場所 & 名前                                    & 用途                \\
+    \midrule
+    \texttt{backend/flaskapp/.env}
+         & \texttt{CLOUDFLARE\_API\_TOKEN}       & D1 への接続           \\
+         & \texttt{CLOUDFLARE\_ACCOUNT\_ID}      & 同上                \\
+         & \texttt{CLOUDFLARE\_D1\_DATABASE\_ID} & 対象のデータベース         \\
+         & \texttt{FIREBASE\_PROJECT\_ID}        & ID トークンの検証先       \\
+    \midrule
+    \texttt{frontend/.env}
+         & \texttt{VITE\_FIREBASE\_API\_KEY}     & Firebase SDK の初期化 \\
+         & \texttt{VITE\_FIREBASE\_AUTH\_DOMAIN} & 同上                \\
+         & \texttt{VITE\_FIREBASE\_PROJECT\_ID}  & 同上                \\
+         & \texttt{VITE\_FIREBASE\_APP\_ID}      & 同上                \\
+    \midrule
+    \texttt{scripts/.secrets}
+         & \texttt{GOOGLE\_CREDENTIALS}          & デプロイ用サービスアカウントの鍵  \\
+         & \texttt{GCP\_PROJECT\_ID}             & デプロイ先のプロジェクト      \\
+         & \texttt{CLOUDFLARE\_ACCOUNT\_ID}      & D1 の操作と Terraform \\
+         & \texttt{CLOUDFLARE\_API\_TOKEN}       & 同上                \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+本番環境では、\texttt{backend/flaskapp/.env} に相当する値のうち資格情報にあたるものを
+Secret Manager に置き、Cloud Run が実行時に読み込む。
+資格情報ではない識別子（データベース ID、プロジェクト ID）は
+Terraform が環境変数として直接渡している。
+
+\end{document}

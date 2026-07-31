@@ -1,0 +1,13 @@
+*.aux
+*.dvi
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
+
+# PlantUML 拡張機能が書き出す SVG と、svg パッケージの中間ファイル。
+# .puml から再生成できるため追跡しない。
+out/
+svg-inkscape/

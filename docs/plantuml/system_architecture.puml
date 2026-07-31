@@ -1,0 +1,41 @@
+@startuml
+title Wanitter のシステム構成
+
+actor "利用者" as User
+
+node "Web ブラウザ" as Browser {
+  component "Vue 3 SPA\n(Vite でビルド)" as SPA
+}
+
+cloud "Google Cloud / Firebase" {
+  node "Firebase Hosting\nwanitter-749a3.web.app" as Hosting
+  node "Cloud Run\nflask-backend-service\n(asia-northeast2)" as Run {
+    component "Flask + uWSGI" as Flask
+  }
+  node "Firebase Authentication\n(Identity Platform)" as Auth
+  storage "Secret Manager" as SM
+  storage "Artifact Registry" as AR
+}
+
+cloud "Cloudflare" {
+  database "D1 (SQLite)\nwanitter-database" as D1
+}
+
+User --> Browser
+SPA --> Hosting : [HTTPS] 静的ファイルの取得
+SPA --> Hosting : [HTTPS] /api/** の呼び出し
+Hosting --> Run : rewrite (同一オリジンのまま転送)
+SPA --> Auth : ログイン / ID トークンの取得
+Flask --> Auth : 公開鍵による ID トークンの検証
+Flask --> SM : Cloudflare の資格情報を取得
+Flask --> D1 : [HTTPS] SQL の実行
+AR ..> Run : コンテナイメージ
+
+note right of Hosting
+  firebase.json の rewrites により
+  /api/** だけが Cloud Run へ転送される。
+  ブラウザからは同一オリジンに見えるため
+  CORS の設定を必要としない。
+end note
+
+@enduml

@@ -1,0 +1,59 @@
+@startuml
+title Terraform のモジュール構成と管理範囲
+
+package "infra/" {
+  component "main.tf\n(ルート)" as Root
+
+  package "modules/database" {
+    component "Cloudflare D1\nwanitter-database" as MDB
+  }
+
+  package "modules/backend" {
+    component "Cloud Run サービス\n実行時 SA\nArtifact Registry\nSecret Manager (箱と IAM)" as MBE
+  }
+
+  package "modules/frontend" {
+    component "Firebase プロジェクト\nHosting サイト" as MFE
+  }
+
+  package "modules/auth" {
+    component "Identity Platform 設定" as MAU
+  }
+
+  package "modules/cicd" {
+    component "デプロイ用 SA\n(github-actions-deployer)\n最小権限のロール" as MCI
+  }
+}
+
+Root --> MDB
+Root --> MBE
+Root --> MFE
+Root --> MAU
+Root --> MCI
+
+MDB --> MBE : database_id を\n環境変数へ配線
+
+note right of MDB
+  D1 を作り直しても
+  バックエンドの設定を
+  手で書き換えなくてよい。
+end note
+
+cloud "Terraform が管理しないもの" as Out {
+  component "コンテナイメージのビルドと push\n(cd.yml)" as OutImage
+  component "テーブル定義\n(database/migrations/ + wrangler)" as OutSchema
+  component "配信内容と rewrites\n(firebase.json + firebase deploy)" as OutHosting
+  component "シークレットの値\n(gcloud secrets versions add)" as OutSecret
+}
+
+MBE ..> OutImage
+MDB ..> OutSchema
+MFE ..> OutHosting
+MBE ..> OutSecret
+
+note bottom of Out
+  シークレットの値を Terraform に持たせないことで、
+  state に平文の秘密が入らないようにしている。
+end note
+
+@enduml

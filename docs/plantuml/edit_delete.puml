@@ -1,0 +1,44 @@
+@startuml
+title ツイートの編集における所有者の確認
+
+autonumber
+
+participant "TweetCard.vue" as Card
+participant "Cloud Run\n(Flask)" as Backend
+database "Cloudflare D1" as DB
+
+Card -> Card : 自分のツイートのときだけ\n操作メニューを描画する (isOwn)
+Card -> Backend : PATCH /api/tweet/12\nAuthorization: Bearer <ID トークン>\n{"message": "..."}
+
+Backend -> Backend : ID トークンを検証して uid を得る
+Backend -> DB : SELECT m.user_id FROM messages m\nWHERE m.id = 12 AND m.deleted_at IS NULL
+DB --> Backend : 投稿者の uid (または 0 行)
+
+alt 0 行 (存在しないか削除済み)
+  Backend --> Card : 404 Not Found
+else 投稿者が自分ではない
+  Backend --> Card : 403 Forbidden
+else 自分のツイート
+  Backend -> DB : UPDATE messages SET text = ?, updated_at = ...\nWHERE id = 12 AND user_id = ? AND deleted_at IS NULL
+  note right of DB
+    WHERE で所有者と削除状態を再度確かめる。
+    確認から更新までの間に削除された場合に
+    確実に空振りさせるための保険。
+  end note
+  DB --> Backend : OK
+  Backend -> DB : SELECT ... WHERE m.id = 12 AND m.deleted_at IS NULL
+  DB --> Backend : 更新後の行 (または 0 行)
+  alt 0 行
+    Backend --> Card : 404 Not Found
+  else
+    Backend --> Card : 200 OK (更新後のツイート)
+    Card -> Card : updated イベントで親に通知し、\nタイムラインの該当カードを差し替える
+  end
+end
+
+note over Card, DB
+  削除も同じ確認を通り、行を消さずに
+  deleted_at に日時を入れる (論理削除)。
+end note
+
+@enduml

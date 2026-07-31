@@ -1,0 +1,48 @@
+@startuml
+title 認証付きの投稿までの流れ
+
+autonumber
+
+participant "ブラウザ\n(Vue 3 SPA)" as Client
+participant "Firebase\nAuthentication" as FBAuth
+participant "Cloud Run\n(Flask)" as Backend
+database "Cloudflare D1" as DB
+
+== 新規登録・ログイン ==
+
+Client -> FBAuth : メールとパスワード\n(または Google アカウント)
+FBAuth --> Client : ID トークン (JWT)
+
+note over Client, FBAuth
+  パスワードは Firebase 側だけが持つ。
+  バックエンドと D1 は一切受け取らない。
+end note
+
+== ユーザ情報の登録 (冪等) ==
+
+Client -> Backend : POST /api/user\nAuthorization: Bearer <ID トークン>
+Backend -> FBAuth : 公開鍵の取得 (初回のみ)
+FBAuth --> Backend : 公開鍵
+Backend -> Backend : 署名・有効期限・発行先を検証
+Backend -> DB : INSERT INTO users ...\nON CONFLICT(uid) DO UPDATE
+DB --> Backend : OK
+Backend --> Client : 200 OK (ユーザ情報)
+
+== ツイートの投稿 ==
+
+Client -> Backend : POST /api/tweet\nAuthorization: Bearer <ID トークン>
+Backend -> Backend : 検証して uid を取り出す
+
+alt 検証に成功
+  Backend -> DB : INSERT INTO messages (text, user_id) VALUES(?, ?)
+  DB --> Backend : OK
+  Backend --> Client : 200 OK
+else 検証に失敗 (署名不正・期限切れなど)
+  Backend --> Client : 401 Unauthorized
+  note right of Client
+    失敗の理由は返さない。
+    総当たりの手掛かりを与えないため。
+  end note
+end
+
+@enduml

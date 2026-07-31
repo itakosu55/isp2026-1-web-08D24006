@@ -1,0 +1,44 @@
+@startuml
+title タイムライン取得時の通信 (未ログイン)
+
+autonumber
+
+participant "ブラウザ\n(Vue 3 SPA)" as Client
+participant "Firebase Hosting" as Hosting
+participant "Cloud Run\n(Flask)" as Backend
+database "Cloudflare D1" as DB
+
+== 初回表示 ==
+
+Client -> Hosting : [HTTPS] GET /
+Hosting --> Client : index.html / JS / CSS
+
+note over Client, Hosting
+  SPA なので、以降の画面遷移で
+  HTML を取り直すことはない。
+end note
+
+== ツイートの取得 ==
+
+Client -> Hosting : [HTTPS] GET /api/tweet?from_id=1
+Hosting -> Backend : rewrite により転送
+Backend -> DB : SELECT ... FROM messages m\nLEFT JOIN users u ON u.uid = m.user_id\nWHERE m.deleted_at IS NULL\nORDER BY m.id DESC LIMIT 10
+DB --> Backend : 最大 10 件の行
+Backend --> Hosting : 200 OK (JSON 配列)
+Hosting --> Client : 200 OK (JSON 配列)
+
+== 新着の確認 (30 秒ごと) ==
+
+loop 30 秒間隔
+  Client -> Backend : GET /api/tweet/count?from_id=<最新 id + 1>
+  Backend -> DB : SELECT COUNT(*) ...
+  DB --> Backend : 件数
+  Backend --> Client : 200 OK (件数)
+end
+
+note over Client
+  0 件でなければ「N 件のツイートを表示」
+  ボタンを出し、押されたときだけ本体を取得する。
+end note
+
+@enduml

@@ -1,0 +1,50 @@
+@startuml
+title CD ワークフローのジョブ依存関係
+
+start
+
+:run-ci;
+note right
+  ci.yml をそのまま実行する。
+  CI を通らないものはデプロイしない。
+end note
+
+fork
+  :migrate-database;
+  note right
+    wrangler d1 migrations apply --remote
+    スキーマは新しいバックエンドより先に反映する。
+    逆順だと、新しいコードがまだ存在しない列を
+    参照する時間帯ができる。
+  end note
+fork again
+  :build-backend;
+  note right
+    コミット SHA をタグにして
+    Artifact Registry へ push
+  end note
+end fork
+
+:deploy-infra;
+note right
+  terraform.yml を apply: true で呼ぶ。
+  TF_VAR_backend_image に新しいタグを渡し、
+  Cloud Run の新リビジョンを作る。
+end note
+
+:deploy-frontend;
+note right
+  firebase deploy --only hosting
+  rewrites が Cloud Run を指すため、
+  Hosting はバックエンドの後に切り替える。
+end note
+
+:verify;
+note right
+  公開 URL 越しに 200 が返るかを確認し、
+  結果をサマリに書き出す。
+end note
+
+stop
+
+@enduml

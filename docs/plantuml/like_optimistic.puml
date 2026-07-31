@@ -1,0 +1,45 @@
+@startuml
+title いいねの楽観的更新
+
+autonumber
+
+participant "TweetCard.vue" as Card
+participant "HomeView.vue" as Home
+participant "Cloud Run\n(Flask)" as Backend
+database "Cloudflare D1" as DB
+
+Card -> Card : ハートが押される (未ログインなら\nAPI を呼ばずログインへ誘導して終了)
+Card -> Home : updated イベント\n(liked_by_me を反転し like_count に +1)
+note right of Card
+  応答を待たずに先に見た目を変える。
+  待つと押してから反応するまでの間が空く。
+end note
+
+Card -> Backend : POST /api/tweet/13/like\nAuthorization: Bearer <ID トークン>
+Backend -> Backend : ID トークンを検証して uid を得る
+Backend -> DB : SELECT m.user_id FROM messages m\nWHERE m.id = 13 AND m.deleted_at IS NULL
+DB --> Backend : 1 行 (または 0 行)
+
+alt 0 行 (存在しないか削除済み)
+  Backend --> Card : 404 Not Found
+  Card -> Home : deleted イベント\n(タイムラインから取り除く)
+else 存在する
+  Backend -> DB : INSERT INTO likes (message_id, user_id)\nVALUES(?, ?) ON CONFLICT DO NOTHING
+  note right of DB
+    複合主キーが二重いいねを弾く。
+    既に押していれば何も起きない (冪等)。
+  end note
+  DB --> Backend : OK
+  Backend -> DB : SELECT ..., COUNT(*) AS like_count,\nEXISTS(...) AS liked_by_me WHERE m.id = 13
+  DB --> Backend : 更新後の行
+  Backend --> Card : 200 OK (更新後のツイート)
+  Card -> Home : updated イベント\n(サーバの値で確定させる)
+end
+
+note over Card, DB
+  通信に失敗した場合は、控えておいた元のツイートを
+  そのまま updated に載せて押す前の状態へ巻き戻す。
+  いいねを外す操作 (DELETE) も同じ経路をたどる。
+end note
+
+@enduml

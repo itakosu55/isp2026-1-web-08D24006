@@ -1,0 +1,36 @@
+{
+  "latex-workshop.latex.tools": [
+    {
+      "name": "latexmk (pLaTeX)",
+      "command": "latexmk",
+      "args": [
+        "-e",
+        "$latex='platex'",
+        "-e",
+        "$bibtex='pbibtex'",
+        "-e",
+        "$dvipdf='dvipdfmx %O -o %D %S'",
+        "-e",
+        "$makeindex='mendex -U %O -o %D %S'",
+        "-e",
+        "$pdf_mode=3",
+        "-synctex=1",
+        "-interaction=nonstopmode",
+        "-file-line-error",
+        "--shell-escape",
+        "%DOC%"
+      ]
+    }
+  ],
+  "latex-workshop.latex.recipes": [
+    {
+      "name": "latexmk (pLaTeX)",
+      "tools": ["latexmk (pLaTeX)"]
+    }
+  ],
+  "latex-workshop.latex.autoBuild.run": "onSave",
+  "latex-workshop.view.pdf.viewer": "tab",
+  "oxc.path.oxlint": "C:\\Users\\itako\\AppData\\Local\\pnpm\\bin\\oxlint.CMD",
+  "oxc.path.oxfmt": "C:\\Users\\itako\\AppData\\Local\\pnpm\\bin\\oxfmt.CMD",
+  "oxc.path.tsgolint": "C:\\Users\\itako\\AppData\\Local\\pnpm\\bin\\tsgolint.CMD"
+}

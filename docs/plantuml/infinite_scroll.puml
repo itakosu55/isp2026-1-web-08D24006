@@ -1,0 +1,50 @@
+@startuml
+title 無限スクロールにおけるカーソルページング
+
+autonumber
+
+participant "利用者" as User
+participant "IntersectionObserver" as Observer
+participant "HomeView.vue" as View
+participant "Cloud Run\n(Flask)" as Backend
+database "Cloudflare D1" as DB
+
+== 初回表示 ==
+
+View -> Backend : GET /api/tweet?from_id=1
+Backend -> DB : ... ORDER BY m.id DESC LIMIT 10
+DB --> Backend : id = 25 〜 16 の 10 件
+Backend --> View : 200 OK
+View -> View : 10 件そろったので\nhasMoreTweets = true
+
+== 末尾までスクロール ==
+
+User -> View : 下方向へスクロール
+View -> Observer : 番兵要素が画面下端 200px に接近
+Observer -> View : loadOlderTweets()
+
+View -> Backend : GET /api/tweet?before_id=16&limit=10
+note right of View
+  カーソルは「表示中で最も古い id」。
+  OFFSET と違い、読み込み中に新着が
+  入っても境界がずれない。
+end note
+Backend -> DB : ... WHERE m.id < 16 ORDER BY m.id DESC LIMIT 10
+DB --> Backend : id = 15 〜 6 の 10 件
+Backend --> View : 200 OK
+View -> Observer : 監視を張り直す (unobserve → observe)
+note right of Observer
+  交差「状態の変化」でしか発火しないため、
+  番兵が画面内に残ったままだと次が始まらない。
+  張り直して再評価させる。
+end note
+
+== 末尾に到達 ==
+
+Observer -> View : loadOlderTweets()
+View -> Backend : GET /api/tweet?before_id=6&limit=10
+Backend --> View : id = 5 〜 1 の 5 件
+View -> View : 取得件数 < 10 なので\nhasMoreTweets = false
+View --> User : 「これ以上のツイートはありません。」
+
+@enduml
